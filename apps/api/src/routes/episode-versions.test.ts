@@ -97,3 +97,42 @@ describe('making an episode again, and going back', () => {
     expect((await t.card()).previousVersion).toBeNull();
   }, 120_000);
 });
+
+describe('making several episodes again at once', () => {
+  it('remakes the chosen episodes in one go, each keeping its own version to go back to', async () => {
+    ctx = await createTestContext();
+    const app = createApp(ctx);
+    const user = await signUpVerified(app, ctx, { email: 'many@example.com' });
+    const other = await signUpVerified(app, ctx, { email: 'someone@example.com' });
+    const h = (c: string) => ({ cookie: c, 'content-type': 'application/json', origin: ctx!.env.APP_URL });
+    await app.request('/api/generations', { method: 'POST', headers: h(user), body: JSON.stringify({ topic: 'Patience in dating', customization: { lengthMinutes: 1, episodes: 3, speakerFormat: 'single', learningMode: 'explore' } }) });
+    await runNextJob(ctx.worker!);
+    const eps = await ctx.db.select().from(schema.episode).orderBy(schema.episode.number);
+    expect(eps.map((e) => e.status)).toEqual(['ready', 'ready', 'ready']);
+    const seriesId = eps[0]!.seriesId;
+    const remake = (ids: string[], cookie = user) => app.request(`/api/series/${seriesId}/regenerate`, { method: 'POST', headers: h(cookie), body: JSON.stringify({ episodeIds: ids }) });
+
+    // Someone else's podcast, an episode from elsewhere, or nothing chosen: refused.
+    expect((await remake([eps[0]!.id], other)).status).toBe(404);
+    expect((await remake([eps[0]!.id, 'not-an-episode'])).status).toBe(404);
+    expect((await remake([])).status).toBe(400);
+
+    expect((await remake([eps[0]!.id, eps[2]!.id])).status).toBe(202);
+    await runNextJob(ctx.worker!);
+    const after = await ctx.db.select().from(schema.episode).orderBy(schema.episode.number);
+    expect(after.map((e) => [e.status, e.version])).toEqual([['ready', 2], ['ready', 1], ['ready', 2]]);
+    expect(after[0]!.previousVersion?.audioKey).toBe(eps[0]!.audioKey);
+    expect(after[1]!.previousVersion).toBeNull();
+    // Each goes back on its own.
+    expect((await app.request(`/api/episodes/${eps[2]!.id}/revert`, { method: 'POST', headers: h(user), body: '{}' })).status).toBe(200);
+    const [third] = await ctx.db.select().from(schema.episode).where(eq(schema.episode.id, eps[2]!.id));
+    expect(third).toMatchObject({ version: 1, audioKey: eps[2]!.audioKey });
+  }, 240_000);
+
+  it('is refused when the switch is off', async () => {
+    const t = await finishedEpisode();
+    const [owner] = await ctx!.db.select().from(schema.user).where(eq(schema.user.email, 'listener@example.com'));
+    await ctx!.settings.update({ features: { episodeRemake: false } }, { id: owner!.id });
+    expect((await t.app.request(`/api/series/${t.seriesId}/regenerate`, { method: 'POST', headers: t.h(t.user), body: JSON.stringify({ episodeIds: [t.id] }) })).status).toBe(403);
+  }, 120_000);
+});

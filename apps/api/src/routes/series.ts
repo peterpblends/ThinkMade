@@ -306,6 +306,35 @@ export function seriesRoutes(ctx: AppContext) {
     return { e, s };
   };
 
+  // The owner makes several episodes of a podcast again in one go; each keeps its current version to go back to.
+  r.post('/series/:id/regenerate', requireVerified(), requireTerms(ctx.db), async (c) => {
+    if (!(await ctx.settings.getActive()).settings.features.episodeRemake) return c.json({ error: 'feature_off', message: 'Making an episode again is switched off.' }, 403);
+    const body = z.strictObject({ episodeIds: z.array(z.string().min(1)).min(1).max(50) }).safeParse(await c.req.json().catch(() => null));
+    if (!body.success) return c.json({ error: 'invalid_request', message: 'Choose at least one episode.' }, 400);
+    const [s] = await ctx.db.select().from(schema.podcastSeries).where(and(eq(schema.podcastSeries.id, c.req.param('id')), eq(schema.podcastSeries.userId, c.var.session!.user.id)));
+    if (!s) return c.json({ error: 'not_found', message: 'This podcast was not found.' }, 404);
+    const ids = [...new Set(body.data.episodeIds)];
+    const eps = await ctx.db.select().from(schema.episode).where(and(eq(schema.episode.seriesId, s.id), inArray(schema.episode.id, ids)));
+    if (eps.length !== ids.length || eps.some((e) => e.status === 'rejected')) return c.json({ error: 'not_found', message: 'One of these episodes was not found.' }, 404);
+    if (eps.some((e) => !['ready', 'failed', 'needs_review'].includes(e.status))) return c.json({ error: 'busy', message: 'One of these episodes is still being made.' }, 409);
+    const busy = await ctx.db
+      .select({ id: schema.generationJob.id })
+      .from(schema.generationJob)
+      .where(and(eq(schema.generationJob.seriesId, s.id), inArray(schema.generationJob.status, ['queued', 'running']), sql`not (${schema.generationJob.options} ? 'translate')`))
+      .limit(1);
+    if (busy.length) return c.json({ error: 'busy', message: 'This podcast is still being worked on. Please wait until it has finished.' }, 409);
+    const { settings } = await ctx.settings.getActive();
+    const limited = await dailyLimitMessage(ctx, c.var.session!.user, settings.limits.perUserDailyJobs);
+    if (limited) return c.json({ error: 'daily_limit', message: limited }, 429);
+    try {
+      const id = await regenerateSeries(ctx, s.id, ids, { requirePlan: true });
+      return c.json({ id, status: 'queued' }, 202);
+    } catch (err) {
+      if (err instanceof RegenerateError) return c.json({ error: err.code, message: err.message }, err.status);
+      throw err;
+    }
+  });
+
   // The owner makes one episode again: a fresh script and recording. The current version is kept to go back to.
   r.post('/episodes/:id/regenerate', requireVerified(), requireTerms(ctx.db), async (c) => {
     const own = await ownEpisode(c);

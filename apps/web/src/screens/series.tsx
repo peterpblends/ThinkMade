@@ -347,6 +347,72 @@ function RemovedEpisode({ seriesId, ep, disabled }: { seriesId: string; ep: { id
 }
 
 /** More episodes at the end of the series, up to the most a series may have. */
+/**
+ * The owner picks several episodes to make again in one go. Each keeps playing its current version until its
+ * new one is ready, and each can go back to its earlier version on its own afterwards.
+ */
+export function RemakeEpisodes({ s }: { s: SeriesDetail }) {
+  const navigate = useNavigate();
+  const [open, setOpen] = useState(false);
+  const [chosen, setChosen] = useState<Set<string>>(new Set());
+  const [error, setError] = useState<string | null>(null);
+  const eligible = s.episodes.filter((e) => ['ready', 'failed', 'needs_review'].includes(e.status) && !e.remaking);
+  const remake = useMutation({
+    mutationFn: (episodeIds: string[]) => api<{ id: string }>(`/api/series/${s.id}/regenerate`, { method: 'POST', body: JSON.stringify({ episodeIds }) }),
+    onSuccess: (r) => navigate(`/generations/${r.id}`),
+    onError: (err) => setError(((err as ApiError).body as { message?: string } | null)?.message ?? 'Could not start the new versions. Please try again.'),
+  });
+  if (eligible.length < 2) return null;
+  const toggle = (id: string) =>
+    setChosen((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  const all = chosen.size === eligible.length;
+  return (
+    <Card className="flex flex-col gap-3">
+      <h2 className="text-xl">Make new versions of episodes</h2>
+      <p className="text-sm text-muted">Choose the episodes to write and record again. You can keep listening to the current versions meanwhile, and go back to any of them afterwards.</p>
+      {!open ? (
+        <div>
+          <Button variant="secondary" onClick={() => (setError(null), setOpen(true))}>
+            <RefreshCw aria-hidden size={18} /> Choose episodes
+          </Button>
+        </div>
+      ) : (
+        <>
+          <fieldset className="flex flex-col gap-1">
+            <legend className="sr-only">Episodes to make again</legend>
+            <label className="flex min-h-11 items-center gap-3 font-semibold">
+              <input type="checkbox" className="size-5" checked={all} onChange={() => setChosen(all ? new Set() : new Set(eligible.map((e) => e.id)))} />
+              All episodes
+            </label>
+            {eligible.map((e) => (
+              <label key={e.id} className="flex min-h-11 items-center gap-3">
+                <input type="checkbox" className="size-5" checked={chosen.has(e.id)} onChange={() => toggle(e.id)} />
+                <span>
+                  <span className="text-muted">Episode {e.number}:</span> {e.title}
+                </span>
+              </label>
+            ))}
+          </fieldset>
+          <div className="flex flex-wrap gap-2">
+            <Button variant="primary" disabled={chosen.size === 0} busy={remake.isPending} onClick={() => remake.mutate(eligible.filter((e) => chosen.has(e.id)).map((e) => e.id))}>
+              {chosen.size <= 1 ? 'Make a new version' : `Make ${chosen.size} new versions`}
+            </Button>
+            <Button variant="secondary" onClick={() => (setOpen(false), setChosen(new Set()))}>
+              Cancel
+            </Button>
+          </div>
+        </>
+      )}
+      {error && <Notice tone="error" role="alert">{error}</Notice>}
+    </Card>
+  );
+}
+
 function AddEpisodes({ s }: { s: SeriesDetail }) {
   const navigate = useNavigate();
   const [error, setError] = useState<string | null>(null);
@@ -432,6 +498,7 @@ function LanguageSwitch({ s }: { s: SeriesDetail }) {
 function SeriesView({ s }: { s: SeriesDetail }) {
   const location = useLocation();
   const qc = useQueryClient();
+  const features = useFeatures();
   const [shareNote, setShareNote] = useState<{ tone: 'info' | 'error'; text: string } | null>(null);
   // An episode's own link: the owner can share any finished episode (the podcast becomes public if they agree).
   const canShare = s.isOwner || s.visibility === 'public';
@@ -485,6 +552,7 @@ function SeriesView({ s }: { s: SeriesDetail }) {
       {s.isOwner && (
         <div className="mt-8 flex flex-col gap-4">
           {!busy && (s.status === 'ready' || s.status === 'partial') && <AddEpisodes s={s} />}
+          {!busy && features.episodeRemake && <RemakeEpisodes s={s} />}
           <SeriesOwnerActions series={s} />
         </div>
       )}
