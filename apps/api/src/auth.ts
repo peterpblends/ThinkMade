@@ -25,9 +25,10 @@ async function userObjectKeys(db: Db, userId: string): Promise<string[]> {
   const uploads = await db.select({ key: schema.mediaUpload.objectKey }).from(schema.mediaUpload).where(eq(schema.mediaUpload.userId, userId));
   const series = await db.select({ id: schema.podcastSeries.id }).from(schema.podcastSeries).where(eq(schema.podcastSeries.userId, userId));
   const audio = series.length
-    ? await db.select({ key: schema.episode.audioKey }).from(schema.episode).where(inArray(schema.episode.seriesId, series.map((s) => s.id)))
+    ? await db.select({ key: schema.episode.audioKey, previous: schema.episode.previousVersion }).from(schema.episode).where(inArray(schema.episode.seriesId, series.map((s) => s.id)))
     : [];
-  return [...uploads.map((u) => u.key), ...audio.map((a) => a.key).filter((k): k is string => !!k)];
+  // An episode's previous version (kept so it can be restored) has its own audio.
+  return [...uploads.map((u) => u.key), ...audio.flatMap((a) => [a.key, a.previous?.audioKey]).filter((k): k is string => !!k)];
 }
 
 async function deliver(email: EmailSender, to: string, subject: string, text: string) {

@@ -127,7 +127,7 @@ const alertsSchema = z.strictObject({
 });
 
 /** Features an administrator can switch on or off. */
-export const FEATURE_KEYS = ['coach', 'voiceCoaching', 'voiceInput', 'mediaUploads', 'accentVoices', 'languages', 'naturalDelivery', 'showArtwork', 'planner'] as const;
+export const FEATURE_KEYS = ['coach', 'voiceCoaching', 'voiceInput', 'mediaUploads', 'accentVoices', 'languages', 'naturalDelivery', 'showArtwork', 'planner', 'brandMentions', 'episodeRemake'] as const;
 export type FeatureKey = (typeof FEATURE_KEYS)[number];
 export const FEATURE_INFO: Record<FeatureKey, { label: string; description: string }> = {
   coach: { label: 'Coach Me', description: 'Listeners can ask a coach about any episode.' },
@@ -138,6 +138,8 @@ export const FEATURE_INFO: Record<FeatureKey, { label: string; description: stri
   languages: { label: 'Other languages', description: 'Podcasts in Spanish, French, Portuguese (Brazil), Italian and Hindi, with native voices.' },
   naturalDelivery: { label: 'Natural delivery', description: 'Conversational phrasing, breathing room and a warmer, less synthetic sound in new episodes.' },
   showArtwork: { label: 'Show artwork', description: 'A cover image with the title for every podcast show.' },
+  brandMentions: { label: 'ThinkMade intro and outro', description: 'Hosts mention ThinkMade when they open each episode ("Welcome to ThinkMade") and when they close it ("Thanks for listening to ThinkMade"), in their own words each time.' },
+  episodeRemake: { label: 'Remake an episode', description: 'Listeners can have one episode made again (a fresh script and recording) and go back to the earlier version if they prefer it.' },
   planner: { label: 'Plan with me', description: 'On the Create page, a conversation (typed or spoken) that asks clarifying questions and sets up the podcast.' },
 };
 const featuresSchema = z.strictObject(Object.fromEntries(FEATURE_KEYS.map((k) => [k, z.boolean()])) as Record<FeatureKey, z.ZodBoolean>);

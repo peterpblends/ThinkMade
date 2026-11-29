@@ -40,5 +40,6 @@ export function resolveOptions(settings: AppSettings, input: Pick<CreateGenerati
     quality: { minScore: settings.quality.minScore, maxRevisions: settings.quality.maxRevisions, maxRegenerations: settings.quality.maxRegenerations },
     production: settings.production,
     naturalDelivery: settings.features.naturalDelivery,
+    brandMentions: settings.features.brandMentions,
   };
 }

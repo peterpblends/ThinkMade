@@ -16,6 +16,8 @@ export interface DownloadRecord {
   downloadedAt: string;
   /** Episode details (takeaways, sources, transcript) so the player works offline. */
   detail: unknown;
+  /** The address the audio came from: it names the episode's version, so a newer version is noticed. */
+  audioUrl?: string;
 }
 
 export interface LocalPlayback extends PlaybackRecord {

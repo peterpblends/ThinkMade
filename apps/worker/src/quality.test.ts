@@ -60,7 +60,7 @@ describe('scriptChecks', () => {
   it('flags a three-host episode where one host barely speaks, and passes a balanced one', () => {
     const lopsided = [[seg(words(80), 'A'), seg(words(66), 'B'), seg(words(4), 'C')]];
     expect(scriptChecks(lopsided, { targetWords: 150, format: 'group', hostIds: ['A', 'B', 'C'] })).toContainEqual(expect.objectContaining({ code: 'one_sided', message: expect.stringContaining('host C') }));
-    const balanced = [[seg(words(50), 'A'), seg(words(50), 'B'), seg(words(50), 'C')]];
+    const balanced = [[seg(words(50), 'A'), seg(words(51), 'B'), seg(words(49), 'C')]];
     expect(scriptChecks(balanced, { targetWords: 150, format: 'group', hostIds: ['A', 'B', 'C'] })).toEqual([]);
   });
 

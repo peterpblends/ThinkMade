@@ -8,6 +8,9 @@ import { FollowUpError, startFollowUp, type FollowUp } from '../generation/follo
 import { adminAccess, requireSession, requireVerified, type AppVariables } from '../middleware/session';
 import { inLanguage, languageView, LanguageSwitchError, switchLanguage } from '../generation/translation';
 import { dailyLimitMessage } from './generation';
+import { RegenerateError, regenerateSeries } from '../generation/regenerate';
+import { revertEpisode, RevertError } from '../generation/episode-versions';
+import { requireTerms } from '../terms';
 import { coverLook, coverSvg } from '@thinkmade/brand/cover';
 import { artworkOf, MAX_ARTWORK_REGENERATIONS } from '@thinkmade/shared';
 
@@ -54,12 +57,19 @@ export async function episodeDetails(db: Db, episodeIds: string[]) {
   return out as never;
 }
 
+/** An episode being made again: its earlier version plays meanwhile. */
+const IN_PROGRESS = new Set(['pending', 'scripting', 'validating', 'synthesizing']);
+
 export function serialiseEpisode(
   e: typeof schema.episode.$inferSelect,
   details: { models: Array<{ slug: string; name: string; summary: string; role: string }>; sources: Array<{ title: string; url: string | null; verifiedVia: string | null; kind: string }> } | undefined,
-  opts: { transcript?: boolean } = {},
+  opts: { transcript?: boolean; owner?: boolean } = {},
 ) {
   const primary = details?.models.find((m) => m.role === 'primary') ?? null;
+  const current = e.status === 'ready' && !!e.audioKey;
+  // While a new version is made (or if it didn't make it), the version before stays playable.
+  const fallback = !current && !!e.previousVersion;
+  const prev = e.previousVersion;
   return {
     id: e.id,
     seriesId: e.seriesId,
@@ -69,17 +79,24 @@ export function serialiseEpisode(
     status: e.status,
     learningObjective: e.learningObjective,
     speakerFormat: e.speakerFormat,
-    hosts: (e.hosts ?? []).map((h) => ({ name: h.name })),
+    hosts: ((fallback ? prev!.hosts : e.hosts) ?? []).map((h) => ({ name: h.name })),
     plannedMinutes: e.plannedMinutes,
-    durationSeconds: e.durationSeconds,
+    durationSeconds: fallback ? prev!.durationSeconds : e.durationSeconds,
     outcomes: e.outcomes,
     keyTakeaways: e.keyTakeaways,
     examples: e.examples,
     primaryModel: primary && { slug: primary.slug, name: primary.name, summary: primary.summary },
     supportingModels: (details?.models ?? []).filter((m) => m.role !== 'primary').map((m) => ({ slug: m.slug, name: m.name })),
     sources: (details?.sources ?? []).map((s) => ({ title: s.title, url: s.url, kind: s.kind, verifiedVia: s.verifiedVia })),
-    audioUrl: e.status === 'ready' && e.audioKey ? `/api/episodes/${e.id}/audio` : null,
-    ...(opts.transcript ? { transcript: e.transcript } : {}),
+    // The version is part of the address, so a browser never plays a cached copy of another version.
+    audioUrl: current ? `/api/episodes/${e.id}/audio?v=${e.version}` : fallback ? `/api/episodes/${e.id}/audio?v=p${prev!.version}` : null,
+    /** A new version is being made; the earlier one plays meanwhile. */
+    remaking: fallback && IN_PROGRESS.has(e.status),
+    /** The new version didn't make it; the earlier one is still the one heard. */
+    remakeFailed: fallback && !IN_PROGRESS.has(e.status),
+    // The version the owner can go back to (not while a new one is still being made).
+    ...(opts.owner ? { previousVersion: prev && !IN_PROGRESS.has(e.status) ? { replacedAt: prev.replacedAt, durationSeconds: prev.durationSeconds } : null } : {}),
+    ...(opts.transcript ? { transcript: fallback ? prev!.transcript : e.transcript } : {}),
   };
 }
 
@@ -233,7 +250,7 @@ export function seriesRoutes(ctx: AppContext) {
       originalLanguage: view.originalLanguage,
       languages: view.languages,
       artwork: artworkView(s, isOwner),
-      episodes: eps.map((e) => inLanguage(serialiseEpisode(e, details.get(e.id)), view.episodes.get(e.id), view.originalLanguage)),
+      episodes: eps.map((e) => inLanguage(serialiseEpisode(e, details.get(e.id), { owner: isOwner }), view.episodes.get(e.id), view.originalLanguage)),
     });
   });
 
@@ -274,6 +291,51 @@ export function seriesRoutes(ctx: AppContext) {
   // A new episode in place of one a reviewer rejected.
   r.post('/series/:id/episodes/:episodeId/replace', requireVerified(), (c) => followUp(c, c.req.param('id'), { kind: 'replace', episodeId: c.req.param('episodeId') }));
 
+  /** The owner's own episode, when making episodes again is switched on. */
+  const ownEpisode = async (c: { var: AppVariables; req: { param: (k: 'id') => string } }) => {
+    if (!(await ctx.settings.getActive()).settings.features.episodeRemake) return { error: { error: 'feature_off', message: 'Making an episode again is switched off.' }, status: 403 as const };
+    const [e] = await ctx.db.select().from(schema.episode).where(eq(schema.episode.id, c.req.param('id')));
+    const [s] = e ? await ctx.db.select().from(schema.podcastSeries).where(and(eq(schema.podcastSeries.id, e.seriesId), eq(schema.podcastSeries.userId, c.var.session!.user.id))) : [];
+    if (!e || !s || e.status === 'rejected') return { error: { error: 'not_found', message: 'This episode was not found.' }, status: 404 as const };
+    const busy = await ctx.db
+      .select({ id: schema.generationJob.id })
+      .from(schema.generationJob)
+      .where(and(eq(schema.generationJob.seriesId, s.id), inArray(schema.generationJob.status, ['queued', 'running']), sql`not (${schema.generationJob.options} ? 'translate')`))
+      .limit(1);
+    if (busy.length) return { error: { error: 'busy', message: 'This podcast is still being worked on. Please wait until it has finished.' }, status: 409 as const };
+    return { e, s };
+  };
+
+  // The owner makes one episode again: a fresh script and recording. The current version is kept to go back to.
+  r.post('/episodes/:id/regenerate', requireVerified(), requireTerms(ctx.db), async (c) => {
+    const own = await ownEpisode(c);
+    if ('error' in own) return c.json(own.error, own.status);
+    if (!['ready', 'failed', 'needs_review'].includes(own.e.status)) return c.json({ error: 'busy', message: 'This episode is still being made.' }, 409);
+    const { settings } = await ctx.settings.getActive();
+    const limited = await dailyLimitMessage(ctx, c.var.session!.user, settings.limits.perUserDailyJobs);
+    if (limited) return c.json({ error: 'daily_limit', message: limited }, 429);
+    try {
+      const id = await regenerateSeries(ctx, own.s.id, [own.e.id], { requirePlan: true });
+      return c.json({ id, status: 'queued' }, 202);
+    } catch (err) {
+      if (err instanceof RegenerateError) return c.json({ error: err.code, message: err.message }, err.status);
+      throw err;
+    }
+  });
+
+  // The owner goes back to the episode's previous version (and can switch back again the same way).
+  r.post('/episodes/:id/revert', requireVerified(), async (c) => {
+    const own = await ownEpisode(c);
+    if ('error' in own) return c.json(own.error, own.status);
+    try {
+      await revertEpisode(ctx, own.e);
+      return c.json({ ok: true });
+    } catch (err) {
+      if (err instanceof RevertError) return c.json({ error: err.code, message: err.message }, err.status);
+      throw err;
+    }
+  });
+
   r.get('/episodes/:id', async (c) => {
     const [e] = await ctx.db.select().from(schema.episode).where(eq(schema.episode.id, c.req.param('id')));
     if (!e) return c.json({ error: 'not_found' }, 404);
@@ -282,18 +344,25 @@ export function seriesRoutes(ctx: AppContext) {
     const details = await episodeDetails(ctx.db, [e.id]);
     const view = await languageView(ctx, s, [e.id]);
     const t = view.episodes.get(e.id);
-    const ep = inLanguage(serialiseEpisode(e, details.get(e.id), { transcript: true }), t, view.originalLanguage);
+    const ep = inLanguage(serialiseEpisode(e, details.get(e.id), { transcript: true, owner: s.userId === c.var.session?.user.id }), t, view.originalLanguage);
     // The transcript in the shown language once that version is voiced.
     return c.json({ ...ep, ...(t?.status === 'ready' && t.transcript ? { transcript: t.transcript } : {}), seriesTitle: view.title, isOwner: s.userId === c.var.session?.user.id });
   });
 
   r.get('/episodes/:id/audio', async (c) => {
     const [e] = await ctx.db.select().from(schema.episode).where(eq(schema.episode.id, c.req.param('id')));
-    if (!e || e.status !== 'ready' || !e.audioKey) return c.json({ error: 'not_found' }, 404);
+    if (!e) return c.json({ error: 'not_found' }, 404);
+    // ?v=p<n>: the earlier version, which plays while a new one is made (or if the new one didn't make it).
+    const wantsPrevious = c.req.query('v')?.startsWith('p') ?? false;
+    const ready = e.status === 'ready' && !!e.audioKey;
+    const key = wantsPrevious ? (e.previousVersion?.audioKey ?? null) : ready ? e.audioKey : null;
+    if (!key) return c.json({ error: 'not_found' }, 404);
     const s = await viewableSeries(ctx, e.seriesId, c.var.session?.user.id ?? null);
     if (!s) return c.json({ error: 'not_found' }, 404);
+    // Only the owner hears an earlier version.
+    if (wantsPrevious && s.userId !== c.var.session?.user.id) return c.json({ error: 'not_found' }, 404);
     // ?lang=es: the episode voiced in another language, once it is ready.
-    let audioKey = e.audioKey;
+    let audioKey = key;
     const lang = c.req.query('lang');
     if (lang && lang !== s.originalLanguage) {
       const [t] = await ctx.db.select().from(schema.episodeTranslation).where(and(eq(schema.episodeTranslation.episodeId, e.id), eq(schema.episodeTranslation.language, lang)));

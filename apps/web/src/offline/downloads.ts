@@ -93,6 +93,7 @@ export async function downloadEpisode(ep: DownloadableEpisode, opts: { detail?: 
     verified: true,
     downloadedAt: new Date().toISOString(),
     detail: opts.detail ?? null,
+    audioUrl: ep.audioUrl,
   };
   try {
     await db.downloads.put(record);

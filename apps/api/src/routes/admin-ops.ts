@@ -557,11 +557,11 @@ export function adminOpsRoutes(ctx: AppContext) {
       .update(schema.generationJob)
       .set({ status: 'cancelled', cancelRequested: 1, lockedBy: null, lockedUntil: null, finishedAt: new Date() })
       .where(and(eq(schema.generationJob.seriesId, s.id), inArray(schema.generationJob.status, ['queued', 'running'])));
-    const eps = await ctx.db.select({ id: schema.episode.id, key: schema.episode.audioKey }).from(schema.episode).where(eq(schema.episode.seriesId, s.id));
+    const eps = await ctx.db.select({ id: schema.episode.id, key: schema.episode.audioKey, previous: schema.episode.previousVersion }).from(schema.episode).where(eq(schema.episode.seriesId, s.id));
     const translated = eps.length
       ? await ctx.db.select({ key: schema.episodeTranslation.audioKey }).from(schema.episodeTranslation).where(inArray(schema.episodeTranslation.episodeId, eps.map((e) => e.id)))
       : [];
-    for (const k of [...eps.map((e) => e.key), ...translated.map((t) => t.key)]) if (k) await ctx.storage.delete(k).catch(() => {});
+    for (const k of [...eps.flatMap((e) => [e.key, e.previous?.audioKey]), ...translated.map((t) => t.key)]) if (k) await ctx.storage.delete(k).catch(() => {});
     await ctx.db.delete(schema.podcastSeries).where(eq(schema.podcastSeries.id, s.id));
     const a = actor(c);
     await audit(a.id, a.ip, 'series.delete', 'podcast_series', s.id, { title: s.title, owner: owner?.email ?? null, episodes: eps.length }, { reason: body.data.reason });

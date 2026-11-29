@@ -2,7 +2,7 @@ import { AiContentNote } from '../components/terms-gate';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useState } from 'react';
 import { Link, useLocation, useParams } from 'react-router';
-import { BookOpen, Lightbulb, LoaderCircle, MessageCircleQuestion, Pause, Play, Plus, RefreshCw, Share2 } from 'lucide-react';
+import { BookOpen, Lightbulb, LoaderCircle, MessageCircleQuestion, Pause, Play, Plus, RefreshCw, Share2, Undo2 } from 'lucide-react';
 import { usePlayer, type PlayableEpisode } from '../player/player-context';
 import { DownloadButton } from '../offline/download-button';
 import { startPositionFor } from '../offline/player-adapters';
@@ -51,7 +51,69 @@ function PlayButton({ ep, seriesTitle, queue }: { ep: EpisodeSummary; seriesTitl
   );
 }
 
-function EpisodeCard({ ep, seriesTitle, queue, onShare, language }: { ep: EpisodeSummary; seriesTitle: string; queue: PlayableEpisode[]; onShare?: ((ep: EpisodeSummary) => void) | undefined; language?: string | undefined }) {
+/**
+ * The owner makes an episode again (a fresh script and recording), or goes back to the version before. The
+ * version they have keeps playing until the new one is ready.
+ */
+export function EpisodeVersions({ ep, disabled }: { ep: EpisodeSummary; disabled: boolean }) {
+  const navigate = useNavigate();
+  const qc = useQueryClient();
+  const [confirm, setConfirm] = useState<'remake' | 'revert' | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const message = (err: unknown, fallback: string) => ((err as ApiError).body as { message?: string } | null)?.message ?? fallback;
+  const remake = useMutation({
+    mutationFn: () => api<{ id: string }>(`/api/episodes/${ep.id}/regenerate`, { method: 'POST', body: '{}' }),
+    onSuccess: (r) => navigate(`/generations/${r.id}`),
+    onError: (err) => setError(message(err, 'Could not start a new version. Please try again.')),
+  });
+  const revert = useMutation({
+    mutationFn: () => api(`/api/episodes/${ep.id}/revert`, { method: 'POST', body: '{}' }),
+    onSuccess: async () => {
+      setConfirm(null);
+      await qc.invalidateQueries({ queryKey: ['series', ep.seriesId] });
+    },
+    onError: (err) => setError(message(err, 'Could not go back to the earlier version. Please try again.')),
+  });
+  if (ep.remaking) return null;
+  const when = ep.previousVersion ? new Date(ep.previousVersion.replacedAt).toLocaleDateString(undefined, { month: 'short', day: 'numeric' }) : '';
+  return (
+    <div className="mt-3 flex flex-col gap-2">
+      {confirm === null ? (
+        <div className="flex flex-wrap gap-2">
+          <button type="button" disabled={disabled} onClick={() => (setError(null), setConfirm('remake'))} className="inline-flex min-h-11 items-center gap-1.5 rounded-full border border-line px-4 text-sm font-semibold disabled:opacity-50">
+            <RefreshCw aria-hidden size={16} /> {ep.remakeFailed ? 'Try a new version again' : 'Make a new version'}
+          </button>
+          {ep.previousVersion && (
+            <button type="button" disabled={disabled} onClick={() => (setError(null), setConfirm('revert'))} className="inline-flex min-h-11 items-center gap-1.5 rounded-full border border-line px-4 text-sm font-semibold disabled:opacity-50">
+              <Undo2 aria-hidden size={16} /> {ep.remakeFailed ? 'Keep the earlier version' : 'Go back to the earlier version'}
+            </button>
+          )}
+        </div>
+      ) : (
+        <div role="group" aria-label={confirm === 'remake' ? 'Make a new version?' : 'Go back to the earlier version?'} className="flex flex-col gap-2 rounded-2xl bg-surface-2 p-4">
+          <p className="text-sm">
+            {confirm === 'remake'
+              ? 'We’ll write and record this episode again. You can keep listening to this version meanwhile, and switch back to it afterwards if you prefer it.'
+              : ep.remakeFailed
+                ? 'We’ll stop trying to make a new version and keep the one you have.'
+                : `We’ll switch back to the version from ${when}. You can switch to this one again afterwards.`}
+          </p>
+          <div className="flex flex-wrap gap-2">
+            <Button variant="primary" busy={remake.isPending || revert.isPending} onClick={() => (confirm === 'remake' ? remake.mutate() : revert.mutate())}>
+              {confirm === 'remake' ? 'Make a new version' : 'Switch back'}
+            </Button>
+            <Button variant="secondary" onClick={() => setConfirm(null)}>
+              Cancel
+            </Button>
+          </div>
+        </div>
+      )}
+      {error && <Notice tone="error" role="alert">{error}</Notice>}
+    </div>
+  );
+}
+
+function EpisodeCard({ ep, seriesTitle, queue, onShare, language, owner = false, busy = false }: { ep: EpisodeSummary; seriesTitle: string; queue: PlayableEpisode[]; onShare?: ((ep: EpisodeSummary) => void) | undefined; language?: string | undefined; owner?: boolean; busy?: boolean }) {
   const features = useFeatures();
   return (
     <article id={ep.id} aria-labelledby={`${ep.id}-title`} className="scroll-mt-20 rounded-[var(--radius-card)] border border-line bg-surface p-5 shadow-card">
@@ -77,7 +139,13 @@ function EpisodeCard({ ep, seriesTitle, queue, onShare, language }: { ep: Episod
         </p>
       )}
 
-      {ep.status === 'ready' && ep.audioUrl ? (
+      {ep.remaking && (
+        <p role="status" className="mt-3 inline-flex items-center gap-1.5 text-sm text-muted">
+          <LoaderCircle aria-hidden size={16} className="animate-spin" /> A new version is being made. Until it’s ready, you’ll hear this one.
+        </p>
+      )}
+      {ep.remakeFailed && <p className="mt-3 text-sm text-muted">The new version didn’t meet our quality bar, so you’re still hearing the earlier one.</p>}
+      {ep.audioUrl ? (
         <div className="flex flex-wrap items-center gap-2">
           <PlayButton ep={ep} seriesTitle={seriesTitle} queue={queue} />
           {features.coach && (
@@ -108,6 +176,8 @@ function EpisodeCard({ ep, seriesTitle, queue, onShare, language }: { ep: Episod
           Still being prepared…
         </p>
       )}
+
+      {owner && features.episodeRemake && ['ready', 'failed', 'needs_review'].includes(ep.status) && <EpisodeVersions ep={ep} disabled={busy} />}
 
       <details className="mt-4 group">
         <summary className="min-h-11 cursor-pointer py-2 font-semibold text-accent-ink">What you'll learn</summary>
@@ -381,9 +451,9 @@ function SeriesView({ s }: { s: SeriesDetail }) {
     if (location.hash) document.getElementById(location.hash.slice(1))?.scrollIntoView();
   }, [s.id, location.hash]);
   const busy = !!s.activeGenerationId;
-  const queue = s.episodes.filter((e) => e.status === 'ready').map((e) => toPlayable(e, s.title));
+  const queue = s.episodes.filter((e) => !!e.audioUrl).map((e) => toPlayable(e, s.title));
   const items = [
-    ...s.episodes.map((ep) => ({ number: ep.number, node: <EpisodeCard key={ep.id} ep={ep} seriesTitle={s.title} queue={queue} onShare={canShare ? (e) => void shareEpisode(e) : undefined} language={s.language} /> })),
+    ...s.episodes.map((ep) => ({ number: ep.number, node: <EpisodeCard key={ep.id} ep={ep} seriesTitle={s.title} queue={queue} onShare={canShare ? (e) => void shareEpisode(e) : undefined} language={s.language} owner={s.isOwner} busy={busy} /> })),
     ...(s.removedEpisodes ?? []).map((ep) => ({ number: ep.number, node: <RemovedEpisode key={ep.id} seriesId={s.id} ep={ep} disabled={busy} /> })),
   ].sort((a, b) => a.number - b.number);
   return (

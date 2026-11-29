@@ -10,10 +10,19 @@ const UNFINISHED = ['pending', 'scripting', 'validating', 'synthesizing'];
  * "rejected". The series is then ready, partial or failed by what is left. Safe to run more than once.
  */
 export async function settleCancelledSeries(db: Db, seriesId: string): Promise<void> {
-  const unfinished = await db
-    .select({ id: schema.episode.id })
+  const all = await db
+    .select({ id: schema.episode.id, previous: schema.episode.previousVersion })
     .from(schema.episode)
     .where(and(eq(schema.episode.seriesId, seriesId), inArray(schema.episode.status, UNFINISHED)));
+  // An episode that was being made again goes back to the version it had.
+  for (const e of all.filter((x) => x.previous)) {
+    const p = e.previous!;
+    await db
+      .update(schema.episode)
+      .set({ status: 'ready', version: p.version, audioKey: p.audioKey, audioBytes: p.audioBytes, durationSeconds: p.durationSeconds, script: p.script, transcript: p.transcript, hosts: p.hosts, previousVersion: null })
+      .where(eq(schema.episode.id, e.id));
+  }
+  const unfinished = all.filter((x) => !x.previous);
   if (unfinished.length) {
     const ids = unfinished.map((e) => e.id);
     const rejected = new Set(

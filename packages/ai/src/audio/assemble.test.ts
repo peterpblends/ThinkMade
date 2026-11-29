@@ -208,3 +208,40 @@ describe('natural voices: performed as a conversation', () => {
     expect(result.checks.chunks).toBe(takes.length);
   }, 60_000);
 });
+
+describe('suspectConversation', () => {
+  it('rejects a take with far more speech than its words (repeated or invented lines)', async () => {
+    const { suspectConversation } = await import('./assemble');
+    expect(suspectConversation(120, 0.1, 300)).toBeNull();
+    expect(suspectConversation(260, 0.1, 300)).toBe('too long');
+    expect(suspectConversation(20, 0.1, 300)).toBe('cut off');
+  });
+});
+
+describe('natural voices: a take that keeps coming back wrong', () => {
+  it('is never kept: each line is spoken on its own, in its own voice', async () => {
+    const tone = createToneTts();
+    const spoken: Array<{ text: string; voice: string }> = [];
+    const tts: TtsEngine = {
+      name: 'fake-gemini-repeats',
+      sampleRate: RATE,
+      handles: (v) => v.startsWith('gemini:'),
+      async synthesize(text, voice) {
+        spoken.push({ text, voice });
+        return tone.synthesize(text, 'af_heart');
+      },
+      // The engine repeats itself: five times the speech the words need.
+      async synthesizeDialogue(lines) {
+        const text = lines.map((l) => l.text).join(' ');
+        return tone.synthesize(Array.from({ length: 5 }, () => text).join(' '), 'af_heart');
+      },
+    };
+    const turns = [
+      { voice: 'gemini:Sulafat', speaker: 'Sophie', text: 'Ruth chose loyalty when nobody would have blamed her for leaving.' },
+      { voice: 'gemini:Charon', speaker: 'Charles', text: 'Which is a strange thing to build a love story on, honestly.' },
+    ];
+    const result = await assembleEpisode({ turns, tts, outFile: join(dir, 'repeats.mp3'), workDir: dir });
+    expect(spoken.map((s) => s.voice)).toEqual(['gemini:Sulafat', 'gemini:Charon']);
+    expect(result.checks.suspect[0]).toContain('line by line');
+  }, 60_000);
+});

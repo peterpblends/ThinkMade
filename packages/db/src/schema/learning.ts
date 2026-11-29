@@ -151,6 +151,19 @@ export const podcastSeries = pgTable(
   ],
 );
 
+/** One recorded version of an episode: what is swapped when a listener goes back to the version before. */
+export interface EpisodeVersion {
+  version: number;
+  audioKey: string;
+  audioBytes: number | null;
+  durationSeconds: number | null;
+  script: Array<{ speaker: string; text: string }> | null;
+  transcript: string | null;
+  hosts: Array<{ id: string; name: string; voice: string; age?: number; role?: string; kind?: 'host' | 'guest'; simulated?: boolean }> | null;
+  /** When this version was replaced by a newer one. */
+  replacedAt: string;
+}
+
 export const episode = pgTable(
   'episode',
   {
@@ -178,6 +191,10 @@ export const episode = pgTable(
     audioKey: text('audio_key'),
     audioBytes: integer('audio_bytes'),
     coverKey: text('cover_key'),
+    /** Goes up each time the episode is made again; each version's audio is kept under its own key. */
+    version: integer('version').notNull().default(1),
+    /** The version before the latest remake, so the listener can go back to it. */
+    previousVersion: jsonb('previous_version').$type<EpisodeVersion>(),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },

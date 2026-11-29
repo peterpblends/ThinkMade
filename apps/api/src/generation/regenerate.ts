@@ -2,6 +2,7 @@ import { and, asc, desc, eq, inArray, sql } from 'drizzle-orm';
 import { schema } from '@thinkmade/db';
 import type { AppContext } from '../create-context';
 import { restartJob } from './restart';
+import { keepCurrentVersion } from './episode-versions';
 
 export class RegenerateError extends Error {
   constructor(
@@ -19,7 +20,7 @@ export class RegenerateError extends Error {
  * no episodes named, every episode is. A series that never got as far as a plan is started over instead.
  * The new audio replaces the old when it is ready. Returns the job that does it.
  */
-export async function regenerateSeries(ctx: AppContext, seriesId: string, episodeIds?: string[]): Promise<string> {
+export async function regenerateSeries(ctx: AppContext, seriesId: string, episodeIds?: string[], opts: { requirePlan?: boolean } = {}): Promise<string> {
   const [series] = await ctx.db.select().from(schema.podcastSeries).where(eq(schema.podcastSeries.id, seriesId));
   if (!series) throw new RegenerateError(404, 'not_found', 'This podcast was not found.');
   const busy = await ctx.db
@@ -36,6 +37,7 @@ export async function regenerateSeries(ctx: AppContext, seriesId: string, episod
   if (!base) throw new RegenerateError(409, 'no_job', 'This podcast has no generation to start again from.');
   const baseState = (base.state ?? {}) as Record<string, unknown> & { plan?: { episodes: Array<{ number: number }> }; scripts?: Record<string, unknown> };
   if (!baseState.plan) {
+    if (opts.requirePlan) throw new RegenerateError(409, 'no_plan', 'This episode can’t be made again. Please try again later.');
     // Never planned (it failed early): run it again from the start.
     const r = await restartJob(ctx, base, ['failed', 'partial', 'cancelled', 'succeeded']);
     if (!r.ok) throw new RegenerateError(409, 'busy', r.message);
@@ -53,13 +55,16 @@ export async function regenerateSeries(ctx: AppContext, seriesId: string, episod
   const scripts = { ...(baseState.scripts ?? {}) };
   for (const e of targets) delete scripts[String(e.number)];
   state.scripts = scripts;
+  // The finished version is kept, so the listener can go back to it; the new one is recorded alongside.
+  await keepCurrentVersion(ctx, targets);
   await ctx.db.delete(schema.episodeQualityCheck).where(inArray(schema.episodeQualityCheck.episodeId, ids));
   await ctx.db.delete(schema.episodeTranslation).where(inArray(schema.episodeTranslation.episodeId, ids));
   await ctx.db.update(schema.episode).set({ status: 'pending' }).where(inArray(schema.episode.id, ids));
 
   const [job] = await ctx.db
     .insert(schema.generationJob)
-    .values({ userId: series.userId, learningRequestId: base.learningRequestId, seriesId, options: base.options, state: state as Record<string, unknown> })
+    // The ThinkMade intro and outro follow the administrator's switch as it is now.
+    .values({ userId: series.userId, learningRequestId: base.learningRequestId, seriesId, options: { ...(base.options as Record<string, unknown>), brandMentions: (await ctx.settings.getActive()).settings.features.brandMentions }, state: state as Record<string, unknown> })
     .returning({ id: schema.generationJob.id });
   await ctx.db.update(schema.podcastSeries).set({ status: 'generating', updatedAt: sql`now()` }).where(eq(schema.podcastSeries.id, seriesId));
   ctx.pokeWorker();
