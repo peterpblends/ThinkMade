@@ -3,8 +3,8 @@ import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter, Route, Routes } from 'react-router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { EpisodeSummary } from '../lib/types';
-import { EpisodeVersions } from './series';
+import type { EpisodeSummary, SeriesDetail } from '../lib/types';
+import { EpisodeVersions, RemakeEpisodes } from './series';
 
 const ep = (over: Partial<EpisodeSummary> = {}): EpisodeSummary =>
   ({ id: 'e1', seriesId: 's1', number: 2, title: 'Patience', description: '', status: 'ready', learningObjective: null, speakerFormat: 'single', hosts: [], plannedMinutes: 10, durationSeconds: 600, outcomes: null, keyTakeaways: [], examples: [], primaryModel: null, supportingModels: [], sources: [], audioUrl: '/api/episodes/e1/audio?v=2', ...over }) as EpisodeSummary;
@@ -50,5 +50,50 @@ describe('making an episode again', () => {
   it('shows nothing to do while a new version is being made', () => {
     show(ep({ remaking: true }));
     expect(screen.queryByRole('button')).toBeNull();
+  });
+});
+
+describe('making several episodes again', () => {
+  const series = {
+    id: 's1',
+    title: 'Dating with Scripture',
+    episodes: [ep({ id: 'e1', number: 1, title: 'Ruth' }), ep({ id: 'e2', number: 2, title: 'Patience' }), ep({ id: 'e3', number: 3, title: 'Boundaries' })],
+  } as unknown as SeriesDetail;
+
+  it('lets the owner choose episodes and starts them together', async () => {
+    const fetchMock = vi.fn(async () => new Response(JSON.stringify({ id: 'job7', status: 'queued' }), { status: 202 }));
+    vi.stubGlobal('fetch', fetchMock);
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <MemoryRouter initialEntries={['/series/s1']}>
+          <Routes>
+            <Route path="/series/s1" element={<RemakeEpisodes s={series} />} />
+            <Route path="/generations/:id" element={<p>Progress page</p>} />
+          </Routes>
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+    await userEvent.click(screen.getByRole('button', { name: 'Choose episodes' }));
+    const start = screen.getByRole('button', { name: 'Make a new version' });
+    expect(start).toBeDisabled();
+    await userEvent.click(screen.getByRole('checkbox', { name: /Episode 1: Ruth/ }));
+    await userEvent.click(screen.getByRole('checkbox', { name: /Episode 3: Boundaries/ }));
+    await userEvent.click(screen.getByRole('button', { name: 'Make 2 new versions' }));
+    expect(fetchMock).toHaveBeenCalledWith('/api/series/s1/regenerate', expect.objectContaining({ method: 'POST', body: JSON.stringify({ episodeIds: ['e1', 'e3'] }) }));
+    expect(await screen.findByText('Progress page')).toBeTruthy();
+  });
+
+  it('can choose every episode at once', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => new Response('{}', { status: 202 })));
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <MemoryRouter>
+          <RemakeEpisodes s={series} />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+    await userEvent.click(screen.getByRole('button', { name: 'Choose episodes' }));
+    await userEvent.click(screen.getByRole('checkbox', { name: 'All episodes' }));
+    expect(screen.getByRole('button', { name: 'Make 3 new versions' })).toBeEnabled();
   });
 });
