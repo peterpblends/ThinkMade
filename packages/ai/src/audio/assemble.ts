@@ -285,7 +285,7 @@ export async function assembleEpisode(opts: AssembleOptions): Promise<AssembleRe
   let speechSamples = 0;
   try {
     if (dialogueEngine(opts)) {
-      speechSamples = await speakAsConversation(opts, write, silence, checks);
+      speechSamples = await speakAsConversation(opts, write, silence, checks, speak);
     } else {
       let prev: { text: string; turn: number; midSentence: boolean } | null = null;
       for (let t = 0; t < opts.turns.length; t++) {
@@ -389,11 +389,15 @@ export function conversationTakes(
   return takes;
 }
 
-/** A take that came back far too short for its words was cut off (the engine stopped early). */
-function suspectConversation(seconds: number, level: number, words: number): string | null {
+/**
+ * A take that came back far too short for its words was cut off (the engine stopped early); one far too long
+ * has speech that isn't in the script (the engine repeated or invented lines). Natural conversation runs about
+ * 0.4 seconds a word, pauses included.
+ */
+export function suspectConversation(seconds: number, level: number, words: number): string | null {
   if (level < 0.004) return 'silent';
   if (words >= 8 && seconds < words * 0.22) return 'cut off';
-  if (seconds > words * 0.9 + 3) return 'too long';
+  if (seconds > words * 0.65 + 3) return 'too long';
   return null;
 }
 
@@ -403,6 +407,7 @@ async function speakAsConversation(
   write: (s: Float32Array) => Promise<void>,
   silence: (ms: number) => Float32Array,
   checks: AssembleResult['checks'],
+  speak: (text: string, voice: string) => Promise<Float32Array>,
 ): Promise<number> {
   const rate = opts.tts.sampleRate;
   // Each voice is labelled by its speaker's first name (or a neutral label when names repeat or are missing).
@@ -450,9 +455,23 @@ async function speakAsConversation(
       if (attempt === 0) checks.retried++;
     }
     checks.chunks++;
-    if (best!.problem)
-      checks.suspect.push(`${best!.problem}: "${lines[0]?.text.slice(0, 60) ?? ''}"`);
-    else if (!cached) await opts.takeCache?.put(key, best!.samples).catch(() => {});
+    if (best!.problem) {
+      // Still wrong after a second try: never kept. Each line is spoken on its own, in its own voice, so
+      // nothing is repeated or said in the wrong voice.
+      checks.suspect.push(`${best!.problem}, spoken line by line: "${lines[0]?.text.slice(0, 60) ?? ''}"`);
+      for (let n = 0; n < take.turns.length; n++) {
+        const turn = take.turns[n]!;
+        const text = toSpeechText(turn.text, opts.language);
+        if (!text) continue;
+        if (n > 0) await write(silence(260));
+        const samples = await speak(text, turn.voice);
+        speech += samples.length;
+        await write(samples);
+      }
+      await opts.onProgress?.(take.first + take.turns.length, opts.turns.length);
+      continue;
+    }
+    if (!cached) await opts.takeCache?.put(key, best!.samples).catch(() => {});
     const samples = levelMatch(best!.samples);
     speech += samples.length;
     await write(samples);

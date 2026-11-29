@@ -16,7 +16,7 @@ const POOL = [
 ] as const;
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any -- test fixture reads arbitrary stage input
-function inputOf(messages: ChatMessage[]): Record<string, any> {
+export function inputOf(messages: ChatMessage[]): Record<string, any> {
   const content = messages.find((m) => m.role === 'user')?.content ?? '';
   const text = typeof content === 'string' ? content : (content.find((p) => p.type === 'text') as { text: string } | undefined)?.text ?? '';
   const i = text.indexOf('INPUT:');

@@ -1,6 +1,6 @@
 import { countWords } from '@thinkmade/ai';
 
-import { CRITERIA, type Criterion, type Judgement } from '@thinkmade/shared';
+import { CRITERIA, genderOfName, type Criterion, type Judgement } from '@thinkmade/shared';
 
 /** One host, a two-host conversation, or a group of three or four hosts. */
 export type EpisodeFormat = 'single' | 'two_hosts' | 'group';
@@ -9,7 +9,7 @@ export { CRITERIA, CRITERIA_LABELS, judgementSchema, VALIDATE_TASK, type Criteri
 type Segment = { speaker: string; text: string };
 
 export interface CheckProblem {
-  code: 'too_short' | 'too_long' | 'announced_labels' | 'one_sided' | 'repetition' | 'unspeakable' | 'stock_phrases' | 'echo_openers' | 'monotone_turns' | 'monologue' | 'name_openers' | 'same_openers' | 'ai_mention';
+  code: 'too_short' | 'too_long' | 'announced_labels' | 'one_sided' | 'repetition' | 'unspeakable' | 'stock_phrases' | 'echo_openers' | 'monotone_turns' | 'monologue' | 'name_openers' | 'same_openers' | 'ai_mention' | 'uncast_speaker' | 'wrong_identity' | 'reopening';
   /** 1-based section number, or null for the whole script. */
   section: number | null;
   message: string;
@@ -89,6 +89,101 @@ export function swappedSpeakers(segments: Segment[], hosts: Array<{ id: string; 
   return null;
 }
 
+/**
+ * Opening the show: welcoming listeners to it, "welcome back", "you're listening to", "I'm your host". Said
+ * anywhere but the start of the episode, it sounds as if the podcast started again in the middle.
+ */
+export const SHOW_OPENING =
+  /\b(?:welcome(?:\s+back)?\s+to\s+(?:the\s+(?:show|podcast|program|programme)|our\s+|this\s+|another\s+|episode\b|part\b)|welcome\s+back\b|welcome,?\s+(?:everyone|everybody|friends|listeners|folks|all)\b|(?:hello|hi|hey)(?:,|\s)\s*(?:everyone|everybody|friends|listeners|folks|there)\b|(?:you'?re|you are)\s+listening\s+to\b|i'?m\s+your\s+host\b|thanks?\s+(?:you\s+)?(?:so\s+much\s+)?for\s+(?:tuning\s+in|joining\s+(?:us|me))\b)/i;
+/** "Welcome to Dating with Scripture": a welcome to something with a name. */
+const NAMED_WELCOME = /\b[Ww]elcome(?:\s+back)?\s+to\s+[A-Z]/;
+const isShowOpening = (sentence: string) => SHOW_OPENING.test(sentence) || NAMED_WELCOME.test(sentence);
+/** Closing the show: said before the last section, the episode sounds as if it ended early. */
+export const SHOW_CLOSING =
+  /\b(?:thanks?\s+(?:you\s+)?(?:so\s+much\s+)?for\s+listening|until\s+next\s+time|see\s+you\s+(?:next\s+(?:time|week|episode)|then|soon)|that'?s\s+(?:all|it)\s+for\s+(?:today|this\s+(?:episode|week))|catch\s+you\s+(?:next\s+time|later)|signing\s+off|take\s+care,?\s+everyone)\b/i;
+/** A speaker introducing themself by name ("I'm Emma", "my name is Emma"). */
+const SELF_INTRO = /\b(?:[Ii]'?m|[Ii]\s+am|[Mm]y\s+name\s+is)\s+([A-Z][a-z'’-]+)\b/g;
+
+const sentencesOf = (text: string) => text.match(/[^.!?…]+(?:[.!?…]+["'”’)\]]*\s*|$)/g)?.map((x) => x) ?? [text];
+const norm = (x: string) => x.toLowerCase().replace(/[^a-z0-9' ]+/g, ' ').replace(/\s+/g, ' ').trim();
+
+/** The names a speaker introduces themself by in a line. */
+function selfIntroductions(text: string): string[] {
+  // Words in quotation marks are someone being quoted ("I am Ruth, your servant"), not the speaker.
+  const own = text.replace(/"[^"]*"|“[^”]*”/g, ' ');
+  return [...own.matchAll(SELF_INTRO)].map((m) => m[1]!).filter((n) => genderOfName(n) !== null);
+}
+
+/**
+ * Puts right, without a model, what must never reach the audio: the show being opened again after the start
+ * (a welcome, "welcome back", a host introducing themself again), closed before the last section, and sentences
+ * repeated word for word. Only those sentences are removed; everything else is kept as written. Returns the
+ * repaired sections and what was removed.
+ */
+export function repairScript<T extends Segment>(sections: T[][], opts: { totalSections: number }): { sections: T[][]; removed: string[] } {
+  const removed: string[] = [];
+  const seen = new Set<string>();
+  let opened = false;
+  const introduced = new Set<string>();
+  const out = sections.map((segs, si) => {
+    const last = si === opts.totalSections - 1;
+    return segs
+      .map((seg, k) => {
+        const kept: string[] = [];
+        for (const sentence of sentencesOf(seg.text)) {
+          const n = norm(sentence);
+          // The show opens once, near the start of the first section.
+          const early = si === 0 && k < 8;
+          const opening = isShowOpening(sentence);
+          const intros = selfIntroductions(sentence).map((x) => `${seg.speaker}:${x.toLowerCase()}`);
+          const reintro = intros.some((x) => introduced.has(x)) || (intros.length > 0 && !early);
+          if ((opening && (opened || !early)) || reintro) {
+            removed.push(sentence.trim());
+            continue;
+          }
+          if (!last && SHOW_CLOSING.test(sentence)) {
+            removed.push(sentence.trim());
+            continue;
+          }
+          if (n.split(' ').length >= 8 && seen.has(n)) {
+            removed.push(sentence.trim());
+            continue;
+          }
+          if (opening) opened = true;
+          for (const x of intros) introduced.add(x);
+          if (n.split(' ').length >= 8) seen.add(n);
+          kept.push(sentence);
+        }
+        return { ...seg, text: kept.join('').trim() };
+      })
+      .filter((seg) => seg.text.length > 0);
+  });
+  return { sections: out, removed };
+}
+
+/** Lines given to someone who isn't in this episode, e.g. a character in a story acted out in their own voice. */
+export function uncastLines(segments: Segment[], hostIds: string[]): Segment[] {
+  return segments.filter((s) => !hostIds.includes(s.speaker));
+}
+
+/**
+ * A speaker introducing themself as someone else: a host acting out a character ("I'm Sarah, and I…"), or a
+ * line written for the wrong person. Heard in the host's voice, it sounds like a different person in the wrong
+ * voice, so it never goes out.
+ */
+export function wrongIdentities(segments: Segment[], hosts: Array<{ id: string; name: string }>): Array<{ speaker: string; claims: string }> {
+  const out: Array<{ speaker: string; claims: string }> = [];
+  for (const seg of segments) {
+    const me = hosts.find((h) => h.id === seg.speaker);
+    if (!me) continue;
+    const mine = new Set(me.name.toLowerCase().split(/\s+/));
+    for (const claimed of selfIntroductions(seg.text)) {
+      if (!mine.has(claimed.toLowerCase())) out.push({ speaker: me.name, claims: claimed });
+    }
+  }
+  return out;
+}
+
 /** Fast deterministic checks that do not need a model. */
 export function scriptChecks(sections: Segment[][], opts: { targetWords: number; format: EpisodeFormat; hostIds?: string[]; hosts?: Array<{ id: string; name: string }>; cues?: boolean }): CheckProblem[] {
   const problems: CheckProblem[] = [];
@@ -157,6 +252,24 @@ export function scriptChecks(sections: Segment[][], opts: { targetWords: number;
     if (mean > 0 && sd / mean < 0.3) {
       problems.push({ code: 'monotone_turns', section: null, message: 'Every turn is about the same length, like alternating paragraphs. Mix quick reactions and questions with longer stories.' });
     }
+  }
+  if (opts.hostIds?.length) {
+    const uncast = uncastLines(all, opts.hostIds);
+    if (uncast.length) {
+      const section = sections.findIndex((segs) => uncastLines(segs, opts.hostIds!).length > 0) + 1;
+      problems.push({ code: 'uncast_speaker', section, message: `${uncast.length} line(s) are written for speaker ${[...new Set(uncast.map((x) => x.speaker))].join(', ')}, who isn't in this episode. Only ${opts.hostIds.join(', ')} speak; tell any other person's words in the hosts' own narration ("she told him…"), never as their own lines.` });
+    }
+  }
+  if (opts.hosts?.length) {
+    sections.forEach((segs, i) => {
+      const wrong = wrongIdentities(segs, opts.hosts!);
+      if (wrong.length) problems.push({ code: 'wrong_identity', section: i + 1, message: `${wrong[0]!.speaker} introduces themself as "${wrong[0]!.claims}". Every speaker is only ever themself: tell other people's words in narration, never in the first person as them.` });
+    });
+  }
+  const repaired = repairScript(sections, { totalSections: sections.length });
+  if (repaired.removed.length) {
+    const section = sections.findIndex((segs, i) => segs.map((x) => x.text).join(' ') !== (repaired.sections[i] ?? []).map((x) => x.text).join(' ')) + 1;
+    problems.push({ code: 'reopening', section: section || null, message: 'The show is welcomed, introduced or closed again in the middle, or sentences are repeated: open the show only at the start of the first section, close it only in the last, and never repeat a sentence.' });
   }
   const sentences = all.flatMap((s) => s.text.split(/(?<=[.!?])\s+/)).map((x) => x.trim().toLowerCase()).filter((x) => countWords(x) >= 6);
   if (sentences.length >= 6) {

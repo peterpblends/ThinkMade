@@ -171,7 +171,8 @@ export function verifyCast(
   const fixes: string[] = [];
   const out = hosts.map((h) => {
     const v = voiceInfo(h.voice);
-    const expected = h.gender ?? genderOfName(h.name) ?? null;
+    // A name that says who they are wins over a recorded gender (which may have been copied from a wrong voice).
+    const expected = genderOfName(h.name) ?? h.gender ?? null;
     const problem = !v
       ? 'has no voice'
       : !v.speaks.includes(language)
@@ -244,27 +245,36 @@ export function distinctCast(hosts: Host[], opts: { pool: string[]; language?: s
 export const FALLBACK_VOICE_ORDER = ['af_heart', 'af_bella', 'am_michael', 'am_fenrir', 'bf_emma', 'bm_george', 'phonon:zoey', 'phonon:juniper', 'phonon:easton', 'phonon:trevor', 'phonon:hadley', 'phonon:miles'];
 
 /**
- * Stand-in voices for Gemini voices, when Gemini's allowance has run out: for each Gemini voice not yet
- * mapped, the best local voice of the same gender that no one else in the show uses and that doesn't sound
- * like one already chosen. `existing` maps are kept, so a podcast's hosts keep the same stand-ins.
+ * Stand-in voices for Gemini voices, when Gemini's allowance has run out: for each Gemini voice in this
+ * episode, a local voice of the same gender that no one else in the episode uses and that doesn't sound like
+ * one already chosen (the best of the allowed voices first, then any natural local voice). `existing` maps are
+ * kept where they still fit, so a podcast's hosts keep the same stand-ins from episode to episode. Every
+ * Gemini voice is given a distinct stand-in; if that is impossible, it throws rather than let two people share
+ * a voice.
  */
 export function fallbackVoices(voices: string[], opts: { pool: string[]; existing?: Record<string, string> | undefined; others?: string[] }): Record<string, string> {
   const map: Record<string, string> = { ...(opts.existing ?? {}) };
-  const used = new Set([...Object.values(map), ...(opts.others ?? [])]);
+  // Voices heard in this episode: the other speakers' own voices and the stand-ins chosen so far.
+  const used = new Set(opts.others ?? []);
   const rank = (id: string) => {
     const i = FALLBACK_VOICE_ORDER.indexOf(id);
     return i < 0 ? FALLBACK_VOICE_ORDER.length : i;
   };
-  const local = opts.pool
-    .map(voiceInfo)
-    .filter((v): v is VoiceInfo => !!v && v.engine !== 'Gemini' && v.speaks.includes('en') && castableByDefault(v))
-    .sort((a, b) => rank(a.id) - rank(b.id));
-  for (const voice of voices) {
-    if (map[voice] || !voice.startsWith('gemini:')) continue;
+  const localVoice = (v: VoiceInfo | undefined): v is VoiceInfo => !!v && v.engine !== 'Gemini' && v.speaks.includes('en') && castableByDefault(v);
+  const allowed = opts.pool.map(voiceInfo).filter(localVoice).sort((a, b) => rank(a.id) - rank(b.id));
+  const wider = VOICE_CATALOG.filter((v) => localVoice(v) && !allowed.some((a) => a.id === v.id)).sort((a, b) => rank(a.id) - rank(b.id));
+  const local = [...allowed, ...wider];
+  for (const voice of [...new Set(voices)]) {
+    if (!voice.startsWith('gemini:')) continue;
     const gender = voiceInfo(voice)?.gender;
+    const kept = map[voice];
+    if (kept && !used.has(kept) && voiceInfo(kept)?.gender === gender) {
+      used.add(kept);
+      continue;
+    }
     const fits = (v: VoiceInfo) => v.gender === gender && !used.has(v.id);
-    const pick = local.find((v) => fits(v) && ![...used].some((u) => voiceInfo(u)?.gender === gender && soundAlike(u, v.id))) ?? local.find(fits) ?? local.find((v) => v.gender === gender);
-    if (!pick) continue;
+    const pick = local.find((v) => fits(v) && ![...used].some((u) => voiceInfo(u)?.gender === gender && soundAlike(u, v.id))) ?? local.find(fits);
+    if (!pick) throw new Error(`No distinct ${gender ?? ''} stand-in voice is available for ${voiceInfo(voice)?.name ?? voice}.`);
     map[voice] = pick.id;
     used.add(pick.id);
   }
