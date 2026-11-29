@@ -59,7 +59,8 @@ export async function regenerateSeries(ctx: AppContext, seriesId: string, episod
 
   const [job] = await ctx.db
     .insert(schema.generationJob)
-    .values({ userId: series.userId, learningRequestId: base.learningRequestId, seriesId, options: base.options, state: state as Record<string, unknown> })
+    // The ThinkMade intro and outro follow the administrator's switch as it is now.
+    .values({ userId: series.userId, learningRequestId: base.learningRequestId, seriesId, options: { ...(base.options as Record<string, unknown>), brandMentions: (await ctx.settings.getActive()).settings.features.brandMentions }, state: state as Record<string, unknown> })
     .returning({ id: schema.generationJob.id });
   await ctx.db.update(schema.podcastSeries).set({ status: 'generating', updatedAt: sql`now()` }).where(eq(schema.podcastSeries.id, seriesId));
   ctx.pokeWorker();

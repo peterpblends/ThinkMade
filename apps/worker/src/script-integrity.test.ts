@@ -82,3 +82,26 @@ describe('quoting someone is not speaking as them', () => {
     expect(wrongIdentities([line('A', 'She wrote, “I’m Naomi’s daughter now.” Imagine that.')], hosts)).toEqual([]);
   });
 });
+
+describe('the ThinkMade intro and outro (when the administrator has them on)', () => {
+  const opts = { targetWords: 10, format: 'single' as const, hostIds: ['A'], hosts: [hosts[0]!], brand: 'ThinkMade' };
+  it('asks for the welcome and the goodbye when either is missing', () => {
+    const codes = scriptChecks([[line('A', 'A story about Ruth and patience.')], [line('A', 'And that is where we stop.')]], opts).filter((p) => p.code === 'brand_missing');
+    expect(codes.map((p) => p.section)).toEqual([1, 2]);
+  });
+
+  it('keeps both, even when the goodbye thanks the listener for joining', () => {
+    const sections = [
+      [line('A', "Hi, I'm Vivian, and welcome to ThinkMade. Welcome to Dating with Scripture."), line('A', 'Today, Ruth.')],
+      [line('A', 'Ruth kept showing up.'), line('A', 'Thank you for joining us here at ThinkMade. Until next time.')],
+    ];
+    const { removed, sections: out } = repairScript(sections, { totalSections: 2, brand: 'ThinkMade' });
+    expect(removed).toEqual([]);
+    expect(out[1]!.at(-1)!.text).toContain('ThinkMade');
+    expect(scriptChecks(sections, opts).filter((p) => p.code === 'brand_missing')).toEqual([]);
+  });
+
+  it('is not asked for when the switch is off', () => {
+    expect(scriptChecks([[line('A', 'A story about Ruth and patience.')]], { ...opts, brand: undefined } as never).some((p) => p.code === 'brand_missing')).toBe(false);
+  });
+});

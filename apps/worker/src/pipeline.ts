@@ -12,7 +12,7 @@ import {
   type ChatMessage,
 } from '@thinkmade/ai';
 import { getActivePrompts, indexSeriesEmbedding, queryRows, schema, settleCancelledSeries, type Db, type ModelStage } from '@thinkmade/db';
-import { APPROACHES, fallbackVoices, genderOfName, isGeminiVoice, castHosts, chooseApproach, chooseHosts, chooseShowFormat, distinctCast, DEFAULT_APP_SETTINGS, DEFAULT_PRODUCTION, episodeShowFormat, HOST_IDS, languageInfo, languageInstruction, speaksLanguage, verifyCast, voiceInfo, type GenerationOptions, type GenerationStage, type Host, type ListenerPreferences, type ShowApproach, type ShowFormat } from '@thinkmade/shared';
+import { APPROACHES, BRAND, fallbackVoices, genderOfName, isGeminiVoice, castHosts, chooseApproach, chooseHosts, chooseShowFormat, distinctCast, DEFAULT_APP_SETTINGS, DEFAULT_PRODUCTION, episodeShowFormat, HOST_IDS, languageInfo, languageInstruction, speaksLanguage, verifyCast, voiceInfo, type GenerationOptions, type GenerationStage, type Host, type ListenerPreferences, type ShowApproach, type ShowFormat } from '@thinkmade/shared';
 import { JobCancelledError, LostLeaseError, PermanentJobError, type WorkerDeps } from './deps';
 import { storageTakeCache } from './take-cache';
 import { overusedModels, rankForVariety } from './model-variety';
@@ -628,7 +628,7 @@ export async function runJob(job: ClaimedJob, deps: WorkerDeps): Promise<'succee
         ...(h.role ? { role: h.role } : {}),
         ...(h.kind ? { kind: h.kind } : {}),
       }));
-    const listener = { audience: u.audience, listenerRequests: prefs.requests, ...(options.naturalDelivery ? { naturalDelivery: true } : {}) };
+    const listener = { audience: u.audience, listenerRequests: prefs.requests, ...(options.naturalDelivery ? { naturalDelivery: true } : {}), ...(options.brandMentions ? { brand: BRAND.name } : {}) };
     /**
      * The episodes a visitor joins: those the plan gave a guest (not the first, which introduces the hosts; about
      * one in three at most), or, if the plan gave none, one in the middle of the series.
@@ -1039,7 +1039,7 @@ export async function runJob(job: ClaimedJob, deps: WorkerDeps): Promise<'succee
       const outOfBudget = () => (progress.tokens ?? 0) >= allowance || state.tokens! >= seriesCap;
       /** Openings, sign-offs and repeated sentences in the wrong place are taken out (see repairScript). */
       const repair = () => {
-        const fixed = repairScript(progress.sections.map((d) => d.segments), { totalSections: ep.sections.length });
+        const fixed = repairScript(progress.sections.map((d) => d.segments), { totalSections: ep.sections.length, ...(options.brandMentions ? { brand: BRAND.name } : {}) });
         if (!fixed.removed.length) return;
         progress.sections = progress.sections.map((d, k) => ({ ...d, segments: fixed.sections[k]! as typeof d.segments }));
         log('script repaired', { jobId: job.id, episode: ep.number, removed: fixed.removed.map((x) => x.slice(0, 80)) });
@@ -1147,7 +1147,7 @@ export async function runJob(job: ClaimedJob, deps: WorkerDeps): Promise<'succee
         const reviewNumber = (progress.reviews ?? 0) + 1;
         const verdict = await runner.run('validate', async () => {
           const sections = done.map((d) => d.segments);
-          const checks = scriptChecks(sections, { targetWords: totalWords, format, hostIds, hosts, cues: naturalVoices });
+          const checks = scriptChecks(sections, { targetWords: totalWords, format, hostIds, hosts, cues: naturalVoices, ...(options.brandMentions ? { brand: BRAND.name } : {}) });
           // Review windows must fit the review model's request limit: about 1.4 tokens a word, plus room for instructions and the verdict.
           const limit = (await deps.llm('validate')).requestTokenLimit;
           const windowWords = limit ? Math.max(1000, Math.floor((limit - 2000 - 1500) / 1.4)) : 4500;

@@ -127,9 +127,13 @@ export function fakeResponder(messages: ChatMessage[]): string {
       const total = Number(inp.targetWords ?? 100);
       const turns = Math.max(2, Math.round(total / 40));
       const per = Math.max(8, Math.round(total / turns));
+      // Like a real conversation, turns vary: longer stories between quick reactions (same total length).
+      const segments = Array.from({ length: Math.max(turns, ids.length) }, (_, i) => ({ speaker: ids[i % ids.length], text: words(Math.max(4, Math.round(per * [1.5, 0.5, 1.2, 0.8][i % 4]!))) }));
+      // The app's name in the welcome and the goodbye, when asked for.
+      if (inp.brand && inp.isFirstSection && !inp.continueFrom) segments.unshift({ speaker: ids[0], text: `Welcome to ${inp.brand}.` });
+      if (inp.brand && inp.isLastSection) segments.push({ speaker: ids[0], text: `Thanks for listening to ${inp.brand}.` });
       return JSON.stringify({
-        // Like a real conversation, turns vary: longer stories between quick reactions (same total length).
-        segments: Array.from({ length: Math.max(turns, ids.length) }, (_, i) => ({ speaker: ids[i % ids.length], text: words(Math.max(4, Math.round(per * [1.5, 0.5, 1.2, 0.8][i % 4]!))) })),
+        segments,
         summary: `Covered ${inp.section?.heading ?? 'a section'}.`,
       });
     }

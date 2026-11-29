@@ -45,3 +45,21 @@ describe('a script reaches the audio only as the cast, opening once', () => {
     expect(recastRequests.length).toBeGreaterThan(0);
   }, 120_000);
 });
+
+describe('the ThinkMade intro and outro switch', () => {
+  for (const on of [true, false]) {
+    it(`${on ? 'opens and closes each episode with ThinkMade' : 'leaves ThinkMade out'} when the switch is ${on ? 'on' : 'off'}`, async () => {
+      world = await makeWorld();
+      await world.enqueue('How should I think about dating with faith?', { episodes: 1, speakerFormat: 'single', lengthMinutes: 8, brandMentions: on });
+      expect(await runNextJob(world.deps)).toBe(true);
+      const [ep] = await world.db.select().from(schema.episode);
+      expect(ep!.status).toBe('ready');
+      const script = ep!.script!;
+      const mentions = script.filter((s) => s.text.includes('ThinkMade'));
+      if (on) {
+        expect(script[0]!.text).toContain('ThinkMade');
+        expect(script.at(-1)!.text).toContain('ThinkMade');
+      } else expect(mentions).toEqual([]);
+    }, 120_000);
+  }
+});

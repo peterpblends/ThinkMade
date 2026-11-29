@@ -9,7 +9,7 @@ export { CRITERIA, CRITERIA_LABELS, judgementSchema, VALIDATE_TASK, type Criteri
 type Segment = { speaker: string; text: string };
 
 export interface CheckProblem {
-  code: 'too_short' | 'too_long' | 'announced_labels' | 'one_sided' | 'repetition' | 'unspeakable' | 'stock_phrases' | 'echo_openers' | 'monotone_turns' | 'monologue' | 'name_openers' | 'same_openers' | 'ai_mention' | 'uncast_speaker' | 'wrong_identity' | 'reopening';
+  code: 'too_short' | 'too_long' | 'announced_labels' | 'one_sided' | 'repetition' | 'unspeakable' | 'stock_phrases' | 'echo_openers' | 'monotone_turns' | 'monologue' | 'name_openers' | 'same_openers' | 'ai_mention' | 'uncast_speaker' | 'wrong_identity' | 'reopening' | 'brand_missing';
   /** 1-based section number, or null for the whole script. */
   section: number | null;
   message: string;
@@ -95,6 +95,7 @@ export function swappedSpeakers(segments: Segment[], hosts: Array<{ id: string; 
  */
 export const SHOW_OPENING =
   /\b(?:welcome(?:\s+back)?\s+to\s+(?:the\s+(?:show|podcast|program|programme)|our\s+|this\s+|another\s+|episode\b|part\b)|welcome\s+back\b|welcome,?\s+(?:everyone|everybody|friends|listeners|folks|all)\b|(?:hello|hi|hey)(?:,|\s)\s*(?:everyone|everybody|friends|listeners|folks|there)\b|(?:you'?re|you are)\s+listening\s+to\b|i'?m\s+your\s+host\b|thanks?\s+(?:you\s+)?(?:so\s+much\s+)?for\s+(?:tuning\s+in|joining\s+(?:us|me))\b)/i;
+const THANKS_FOR_COMING = /\bthanks?\s+(?:you\s+)?(?:so\s+much\s+)?for\s+(?:tuning\s+in|joining\s+(?:us|me))\b/i;
 /** "Welcome to Dating with Scripture": a welcome to something with a name. */
 const NAMED_WELCOME = /\b[Ww]elcome(?:\s+back)?\s+to\s+[A-Z]/;
 const isShowOpening = (sentence: string) => SHOW_OPENING.test(sentence) || NAMED_WELCOME.test(sentence);
@@ -120,7 +121,7 @@ function selfIntroductions(text: string): string[] {
  * repeated word for word. Only those sentences are removed; everything else is kept as written. Returns the
  * repaired sections and what was removed.
  */
-export function repairScript<T extends Segment>(sections: T[][], opts: { totalSections: number }): { sections: T[][]; removed: string[] } {
+export function repairScript<T extends Segment>(sections: T[][], opts: { totalSections: number; brand?: string }): { sections: T[][]; removed: string[] } {
   const removed: string[] = [];
   const seen = new Set<string>();
   let opened = false;
@@ -132,9 +133,18 @@ export function repairScript<T extends Segment>(sections: T[][], opts: { totalSe
         const kept: string[] = [];
         for (const sentence of sentencesOf(seg.text)) {
           const n = norm(sentence);
-          // The show opens once, near the start of the first section.
+          // The show opens once, near the start of the first section, and closes at the end of the last.
           const early = si === 0 && k < 8;
-          const opening = isShowOpening(sentence);
+          const closingTurns = last && k >= segs.length - 4;
+          const branded = !!opts.brand && sentence.toLowerCase().includes(opts.brand.toLowerCase());
+          // "Thanks for joining us" at the very end is a goodbye, not a welcome.
+          const opening = isShowOpening(sentence) && !(closingTurns && THANKS_FOR_COMING.test(sentence));
+          if ((early || closingTurns) && branded) {
+            // The ThinkMade welcome and goodbye always stay (when the administrator has them on), alongside the
+            // show's own welcome.
+            kept.push(sentence);
+            continue;
+          }
           const intros = selfIntroductions(sentence).map((x) => `${seg.speaker}:${x.toLowerCase()}`);
           const reintro = intros.some((x) => introduced.has(x)) || (intros.length > 0 && !early);
           if ((opening && (opened || !early)) || reintro) {
@@ -185,7 +195,7 @@ export function wrongIdentities(segments: Segment[], hosts: Array<{ id: string; 
 }
 
 /** Fast deterministic checks that do not need a model. */
-export function scriptChecks(sections: Segment[][], opts: { targetWords: number; format: EpisodeFormat; hostIds?: string[]; hosts?: Array<{ id: string; name: string }>; cues?: boolean }): CheckProblem[] {
+export function scriptChecks(sections: Segment[][], opts: { targetWords: number; format: EpisodeFormat; hostIds?: string[]; hosts?: Array<{ id: string; name: string }>; cues?: boolean; brand?: string }): CheckProblem[] {
   const problems: CheckProblem[] = [];
   const all = sections.flat();
   const total = all.reduce((n, s) => n + countWords(s.text), 0);
@@ -266,7 +276,12 @@ export function scriptChecks(sections: Segment[][], opts: { targetWords: number;
       if (wrong.length) problems.push({ code: 'wrong_identity', section: i + 1, message: `${wrong[0]!.speaker} introduces themself as "${wrong[0]!.claims}". Every speaker is only ever themself: tell other people's words in narration, never in the first person as them.` });
     });
   }
-  const repaired = repairScript(sections, { totalSections: sections.length });
+  if (opts.brand && sections.length) {
+    const says = (segs: Segment[]) => segs.some((x) => x.text.toLowerCase().includes(opts.brand!.toLowerCase()));
+    if (!says(sections[0]!.slice(0, 8))) problems.push({ code: 'brand_missing', section: 1, message: `The opening doesn't mention ${opts.brand}: as part of the welcome, a host says the listener is on ${opts.brand} (e.g. "welcome to ${opts.brand}"), in their own words.` });
+    if (!says(sections.at(-1)!.slice(-4))) problems.push({ code: 'brand_missing', section: sections.length, message: `The close doesn't mention ${opts.brand}: as part of the goodbye, a host thanks the listener for listening to ${opts.brand}, in their own words.` });
+  }
+  const repaired = repairScript(sections, { totalSections: sections.length, ...(opts.brand ? { brand: opts.brand } : {}) });
   if (repaired.removed.length) {
     const section = sections.findIndex((segs, i) => segs.map((x) => x.text).join(' ') !== (repaired.sections[i] ?? []).map((x) => x.text).join(' ')) + 1;
     problems.push({ code: 'reopening', section: section || null, message: 'The show is welcomed, introduced or closed again in the middle, or sentences are repeated: open the show only at the start of the first section, close it only in the last, and never repeat a sentence.' });
