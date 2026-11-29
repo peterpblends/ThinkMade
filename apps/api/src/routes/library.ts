@@ -235,8 +235,8 @@ export function libraryRoutes(ctx: AppContext) {
   r.delete('/series/:id', auth, async (c) => {
     const [s] = await ctx.db.select().from(schema.podcastSeries).where(and(eq(schema.podcastSeries.id, c.req.param('id')), eq(schema.podcastSeries.userId, c.var.session!.user.id)));
     if (!s) return c.json({ error: 'not_found' }, 404);
-    const eps = await ctx.db.select({ key: schema.episode.audioKey }).from(schema.episode).where(eq(schema.episode.seriesId, s.id));
-    for (const e of eps) if (e.key) await ctx.storage.delete(e.key).catch(() => {});
+    const eps = await ctx.db.select({ key: schema.episode.audioKey, previous: schema.episode.previousVersion }).from(schema.episode).where(eq(schema.episode.seriesId, s.id));
+    for (const e of eps) for (const k of [e.key, e.previous?.audioKey]) if (k) await ctx.storage.delete(k).catch(() => {});
     await ctx.db.delete(schema.podcastSeries).where(eq(schema.podcastSeries.id, s.id));
     return c.json({ deleted: true });
   });

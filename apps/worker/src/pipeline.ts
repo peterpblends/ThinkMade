@@ -1314,7 +1314,9 @@ export async function runJob(job: ClaimedJob, deps: WorkerDeps): Promise<'succee
         // The episode shows the voices it was actually recorded with.
         await db.update(schema.episode).set({ hosts: hosts.map((h) => ({ ...h, voice: state.voiceFallback?.[h.voice] ?? h.voice })) }).where(eq(schema.episode.id, episodeId));
       }
-      const audioKey = `audio/${seriesId}/${episodeId}.mp3`;
+      // Each version of an episode has its own file, so making it again never overwrites the version kept to go back to.
+      const [{ version } = { version: 1 }] = await db.select({ version: schema.episode.version }).from(schema.episode).where(eq(schema.episode.id, episodeId));
+      const audioKey = `audio/${seriesId}/${episodeId}${version > 1 ? `-v${version}` : ''}.mp3`;
       await deps.storage.putFile(audioKey, outFile, 'audio/mpeg');
       rmSync(outFile, { force: true });
       audioSeconds += audio.durationSeconds;

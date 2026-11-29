@@ -9,6 +9,8 @@ const objectUrls = new Map<string, string>();
 export async function resolveSource(ep: PlayableEpisode): Promise<string> {
   const d = await getDownload(ep.id).catch(() => undefined);
   if (!d) return ep.audioUrl;
+  // The episode was made again since it was downloaded: online, the version the listener chose plays.
+  if (d.audioUrl && d.audioUrl !== ep.audioUrl && navigator.onLine) return ep.audioUrl;
   for (const [id, url] of objectUrls) {
     if (id !== ep.id) {
       URL.revokeObjectURL(url);

@@ -22,6 +22,12 @@ export interface EpisodeSummary {
   audioLanguage?: string;
   /** In a language the series was switched to: whether this episode's audio in it is ready yet. */
   languageStatus?: 'ready' | 'voicing' | 'failed';
+  /** A new version is being made; the earlier one plays meanwhile. */
+  remaking?: boolean;
+  /** A new version didn't make it; the earlier one is still the one heard. */
+  remakeFailed?: boolean;
+  /** (Owner) the earlier version this episode can go back to. */
+  previousVersion?: { replacedAt: string; durationSeconds: number | null } | null;
 }
 
 export interface SeriesDetail {
