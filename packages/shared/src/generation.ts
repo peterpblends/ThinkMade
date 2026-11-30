@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { learningModeSchema, speakerFormatSchema, visibilitySchema, type ProductionSettings, type VoiceProfile } from './settings.ts';
+import { learningModeSchema, learningModesSchema, speakerFormatSchema, visibilitySchema, type ProductionSettings, type VoiceProfile } from './settings.ts';
 import { LANGUAGE_CODES } from './languages.ts';
 
 /** Internal pipeline stages, in order. */
@@ -27,7 +27,10 @@ export const createGenerationSchema = z.strictObject({
       lengthMinutes: z.number().int().min(1).max(60),
       episodes: z.number().int().min(1).max(50),
       speakerFormat: speakerFormatSchema,
-      learningMode: learningModeSchema,
+      /** One mode (older clients); learningModes takes precedence. */
+      learningMode: learningModeSchema.optional(),
+      /** One, two or all three learning modes. */
+      learningModes: learningModesSchema.optional(),
     })
     .nullable()
     .default(null),
@@ -54,7 +57,10 @@ export interface GenerationOptions {
   lengthMinutes: number;
   episodes: number;
   speakerFormat: 'single' | 'two_hosts' | 'mixed';
+  /** The first of learningModes (kept for code and jobs that only know one mode). */
   learningMode: 'explore' | 'deepen' | 'reinforce';
+  /** Every mode the listener chose (one, two or all three). */
+  learningModes?: Array<'explore' | 'deepen' | 'reinforce'>;
   visibility: 'private' | 'public';
   language: string;
   teachingStyle: string;

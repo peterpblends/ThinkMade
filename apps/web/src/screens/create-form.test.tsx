@@ -229,16 +229,34 @@ describe('CreateForm', () => {
     expect(screen.getByRole('radio', { name: '15 min' })).toBeChecked();
     expect(screen.getByRole('radio', { name: '3 episodes' })).toBeChecked();
     expect(screen.getByRole('radio', { name: 'Mixed' })).toBeChecked();
-    expect(screen.getByRole('radio', { name: 'Explore' })).toBeChecked();
+    expect(screen.getByRole('checkbox', { name: 'Explore' })).toBeChecked();
+    expect(screen.getByRole('checkbox', { name: 'Deepen' })).not.toBeChecked();
     await userEvent.click(screen.getByRole('radio', { name: '30 min' }));
     await userEvent.click(screen.getByRole('radio', { name: 'Two Hosts' }));
     await userEvent.type(screen.getByRole('textbox', { name: /your topic/i }), 'Why do people resist change?');
     await userEvent.click(screen.getByRole('button', { name: 'Create My Podcasts' }));
     expect(onCreate).toHaveBeenCalledWith({
       topic: 'Why do people resist change?',
-      customization: { lengthMinutes: 30, episodes: 3, speakerFormat: 'two_hosts', learningMode: 'explore' },
+      customization: { lengthMinutes: 30, episodes: 3, speakerFormat: 'two_hosts', learningModes: ['explore'] },
       attachments: [],
     });
+  });
+
+  it('lets the listener choose one, two or all three learning modes, always keeping at least one', async () => {
+    const onCreate = vi.fn();
+    render(<CreateForm defaults={defaults} onCreate={onCreate} />);
+    await userEvent.click(screen.getByRole('button', { name: 'Customize' }));
+    // The only mode chosen can't be unticked.
+    await userEvent.click(screen.getByRole('checkbox', { name: 'Explore' }));
+    expect(screen.getByRole('checkbox', { name: 'Explore' })).toBeChecked();
+    await userEvent.click(screen.getByRole('checkbox', { name: 'Reinforce' }));
+    await userEvent.click(screen.getByRole('checkbox', { name: 'Deepen' }));
+    const tags = screen.getByRole('list', { name: 'Podcast settings' });
+    expect(within(tags).getByRole('button', { name: 'Learning Mode Explore + Deepen + Reinforce (customized)' })).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('checkbox', { name: 'Explore' }));
+    await userEvent.type(screen.getByRole('textbox', { name: /your topic/i }), 'How do I keep a new habit going?');
+    await userEvent.click(screen.getByRole('button', { name: 'Create My Podcasts' }));
+    expect(onCreate).toHaveBeenCalledWith(expect.objectContaining({ customization: expect.objectContaining({ learningModes: ['deepen', 'reinforce'] }) }));
   });
 
   it('shows the four settings as tags, marks changed ones, and opens Customize from a tag', async () => {
@@ -253,9 +271,9 @@ describe('CreateForm', () => {
     await userEvent.click(within(tags).getByRole('button', { name: 'Hosts Mixed' }));
     expect(screen.getByRole('button', { name: 'Customize' })).toHaveAttribute('aria-expanded', 'true');
     await userEvent.click(screen.getByRole('radio', { name: 'Two Hosts' }));
-    await userEvent.click(screen.getByRole('radio', { name: 'Deepen' }));
+    await userEvent.click(screen.getByRole('checkbox', { name: 'Deepen' }));
     expect(within(tags).getByRole('button', { name: 'Hosts 2 (customized)' })).toBeInTheDocument();
-    expect(within(tags).getByRole('button', { name: 'Learning Mode Deepen (customized)' })).toBeInTheDocument();
+    expect(within(tags).getByRole('button', { name: 'Learning Mode Explore + Deepen (customized)' })).toBeInTheDocument();
     expect(within(tags).getByRole('button', { name: 'Episode Length 15 min' })).toBeInTheDocument();
   });
 
@@ -313,7 +331,7 @@ describe('planning a podcast by conversation', () => {
     const sent: Array<{ messages: Array<{ role: string; content: string }>; current: Record<string, unknown> }> = [];
     const replies = [
       { reply: 'What would you like to do differently afterwards?', settings: {} },
-      { reply: 'Done: three ten-minute episodes, two British hosts, going deeper.', settings: { brief: 'I want to stay calm and decide well under pressure at work.', episodes: 3, lengthMinutes: 10, speakerFormat: 'two_hosts', voiceAccent: 'british', learningMode: 'deepen', ready: true } },
+      { reply: 'Done: three ten-minute episodes, two British hosts, going deeper.', settings: { brief: 'I want to stay calm and decide well under pressure at work.', episodes: 3, lengthMinutes: 10, speakerFormat: 'two_hosts', voiceAccent: 'british', learningModes: ['deepen'], ready: true } },
     ];
     vi.stubGlobal(
       'fetch',
@@ -345,7 +363,7 @@ describe('planning a podcast by conversation', () => {
     expect(onCreate).toHaveBeenCalledWith(
       expect.objectContaining({
         topic: 'I want to stay calm and decide well under pressure at work.',
-        customization: { lengthMinutes: 10, episodes: 3, speakerFormat: 'two_hosts', learningMode: 'deepen' },
+        customization: { lengthMinutes: 10, episodes: 3, speakerFormat: 'two_hosts', learningModes: ['deepen'] },
         voices: ['phonon:freya', 'bm_george'],
       }),
     );

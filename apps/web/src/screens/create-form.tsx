@@ -11,7 +11,8 @@ export interface Customization {
   lengthMinutes: number;
   episodes: number;
   speakerFormat: 'single' | 'two_hosts' | 'mixed';
-  learningMode: 'explore' | 'deepen' | 'reinforce';
+  /** One, two or all three. */
+  learningModes: Array<'explore' | 'deepen' | 'reinforce'>;
 }
 
 export interface Attachment {
@@ -249,6 +250,52 @@ const MODES = [
   { value: 'reinforce', label: 'Reinforce', hint: 'New books and examples for familiar models.' },
 ] as const;
 
+type Mode = (typeof MODES)[number]['value'];
+const MODE_ORDER: readonly Mode[] = MODES.map((m) => m.value);
+/** The chosen learning modes as one label ("Explore + Deepen"). */
+export function modesLabel(modes: readonly Mode[]): string {
+  return MODE_ORDER.filter((m) => modes.includes(m)).map((m) => MODES.find((o) => o.value === m)!.label).join(' + ');
+}
+
+/** Learning modes: any one, two or all three; at least one stays chosen. */
+function ModeGroup({ value, onChange }: { value: readonly Mode[]; onChange: (v: Mode[]) => void }) {
+  return (
+    <fieldset className="flex flex-col gap-2">
+      <legend className="mb-1 text-sm font-semibold text-ink">Learning mode</legend>
+      <p className="-mt-1 mb-1 text-xs text-muted">Choose one, two or all three.</p>
+      <div className="flex flex-wrap gap-2">
+        {MODES.map((o) => {
+          const id = `mode-${o.value}`;
+          const on = value.includes(o.value);
+          return (
+            <div key={o.value}>
+              <input
+                type="checkbox"
+                id={id}
+                className="peer sr-only"
+                checked={on}
+                // The last chosen mode can't be unticked: a podcast always has at least one.
+                aria-disabled={on && value.length === 1}
+                onChange={() => {
+                  if (on && value.length === 1) return;
+                  onChange(MODE_ORDER.filter((m) => (m === o.value ? !on : value.includes(m))));
+                }}
+              />
+              <label
+                htmlFor={id}
+                title={o.hint}
+                className="flex min-h-11 cursor-pointer items-center rounded-full border border-line bg-surface px-4 text-[0.95rem] text-ink transition peer-checked:border-accent-strong peer-checked:bg-accent-strong peer-checked:text-on-accent peer-focus-visible:outline peer-focus-visible:outline-3 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-[var(--tm-focus)]"
+              >
+                {o.label}
+              </label>
+            </div>
+          );
+        })}
+      </div>
+    </fieldset>
+  );
+}
+
 function ChoiceGroup<T extends string | number>({
   legend,
   name,
@@ -473,7 +520,7 @@ export function CreateForm({
     lengthMinutes: defaults.defaultLengthMinutes,
     episodes: defaults.defaultEpisodes,
     speakerFormat: defaults.speakerFormat,
-    learningMode: defaults.learningMode,
+    learningModes: [defaults.learningMode],
   });
   const [chosenVoices, setChosenVoices] = useState<string[] | null>(null);
   const [voiceGender, setVoiceGender] = useState<VoiceGender | null>(null);
@@ -506,8 +553,8 @@ export function CreateForm({
     if (p.episodes) next.episodes = p.episodes;
     if (p.lengthMinutes) next.lengthMinutes = p.lengthMinutes;
     if (p.speakerFormat) next.speakerFormat = p.speakerFormat;
-    if (p.learningMode) next.learningMode = p.learningMode;
-    if (p.episodes || p.lengthMinutes || p.speakerFormat || p.learningMode) {
+    if (p.learningModes?.length) next.learningModes = MODE_ORDER.filter((m) => p.learningModes!.includes(m));
+    if (p.episodes || p.lengthMinutes || p.speakerFormat || p.learningModes?.length) {
       setTouchedCustom(true);
       setCustom(next);
     }
@@ -658,7 +705,7 @@ export function CreateForm({
             value: chosenVoices ? String(chosenVoices.length) : `${HOST_TAG[custom.speakerFormat]}${voiceGender ? (voiceGender === 'female' ? ' · Female' : ' · Male') : ''}`,
             changed: custom.speakerFormat !== defaults.speakerFormat || chosenVoices !== null || voiceGender !== null,
           },
-          { label: 'Learning Mode', value: MODES.find((o) => o.value === custom.learningMode)!.label, changed: custom.learningMode !== defaults.learningMode },
+          { label: 'Learning Mode', value: modesLabel(custom.learningModes), changed: custom.learningModes.length !== 1 || custom.learningModes[0] !== defaults.learningMode },
           // Only when a podcast is in another language.
           ...(language !== 'en' ? [{ label: 'Language', value: languageInfo(language).native, changed: true }] : []),
         ].map((t) => (
@@ -720,7 +767,7 @@ export function CreateForm({
               languageName={language === 'en' ? undefined : languageInfo(language).name}
             />
           )}
-          <ChoiceGroup legend="Learning mode" name="mode" options={MODES} value={custom.learningMode} onChange={(v) => update('learningMode', v)} />
+          <ModeGroup value={custom.learningModes} onChange={(v) => update('learningModes', v)} />
         </div>
       )}
 

@@ -10,7 +10,7 @@ export interface PlannerSettings {
   episodes?: number;
   lengthMinutes?: number;
   speakerFormat?: 'single' | 'two_hosts' | 'mixed';
-  learningMode?: 'explore' | 'deepen' | 'reinforce';
+  learningModes?: Array<'explore' | 'deepen' | 'reinforce'>;
   voiceGender?: 'female' | 'male' | 'any';
   voiceAccent?: 'american' | 'british' | 'latino' | 'south-asian' | 'east-asian' | 'any';
   language?: string;
@@ -23,7 +23,7 @@ export interface PlannerCurrent {
   episodes: number;
   lengthMinutes: number;
   speakerFormat: 'single' | 'two_hosts' | 'mixed';
-  learningMode: 'explore' | 'deepen' | 'reinforce';
+  learningModes: Array<'explore' | 'deepen' | 'reinforce'>;
   voiceGender?: 'female' | 'male' | 'any';
   language?: string;
 }
@@ -44,7 +44,7 @@ export function describeChanges(s: PlannerSettings, languageName: (code: string)
   if (s.speakerFormat) out.push(SPEAKER_LABEL[s.speakerFormat]);
   if (s.voiceGender && s.voiceGender !== 'any') out.push(s.voiceGender === 'female' ? 'Female voices' : 'Male voices');
   if (s.voiceAccent && s.voiceAccent !== 'any') out.push(`${ACCENT_LABEL[s.voiceAccent]} voices`);
-  if (s.learningMode) out.push(MODE_LABEL[s.learningMode]);
+  if (s.learningModes?.length) out.push(s.learningModes.map((m) => MODE_LABEL[m]).join(' + '));
   if (s.language) out.push(languageName(s.language));
   return out;
 }

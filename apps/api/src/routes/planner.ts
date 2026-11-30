@@ -2,7 +2,7 @@ import { Hono } from 'hono';
 import { streamSSE } from 'hono/streaming';
 import { z } from 'zod';
 import { LlmError, ProviderNotConfiguredError, type ChatMessage } from '@thinkmade/ai';
-import { EPISODE_COUNT_CHOICES, LANGUAGES, PLANNER_INSTRUCTIONS, PODCAST_LENGTH_CHOICES, SPOKEN_COACH_INSTRUCTIONS, speaksLanguage, usableVoices, type AppSettings } from '@thinkmade/shared';
+import { EPISODE_COUNT_CHOICES, LANGUAGES, normaliseModes, PLANNER_INSTRUCTIONS, PODCAST_LENGTH_CHOICES, SPOKEN_COACH_INSTRUCTIONS, speaksLanguage, usableVoices, type AppSettings } from '@thinkmade/shared';
 import { schema } from '@thinkmade/db';
 import type { AppContext } from '../create-context';
 import { requireFeature } from '../middleware/feature';
@@ -22,7 +22,8 @@ const plannerBody = z.strictObject({
     episodes: z.number().int(),
     lengthMinutes: z.number().int(),
     speakerFormat: z.enum(['single', 'two_hosts', 'mixed']),
-    learningMode: z.enum(['explore', 'deepen', 'reinforce']),
+    learningMode: z.enum(['explore', 'deepen', 'reinforce']).optional(),
+    learningModes: z.array(z.enum(['explore', 'deepen', 'reinforce'])).min(1).max(3).optional(),
     voiceGender: z.enum(['female', 'male', 'any']).optional(),
     voiceAccent: z.string().max(20).optional(),
     language: z.string().max(10).optional(),
@@ -37,6 +38,8 @@ const settingsSchema = z.object({
   episodes: z.number().optional(),
   lengthMinutes: z.number().optional(),
   speakerFormat: z.enum(['single', 'two_hosts', 'mixed']).optional(),
+  learningModes: z.array(z.enum(['explore', 'deepen', 'reinforce'])).min(1).max(3).optional(),
+  /** A single mode, as an older reply may give it; read as learningModes. */
   learningMode: z.enum(['explore', 'deepen', 'reinforce']).optional(),
   voiceGender: z.enum(['female', 'male', 'any']).optional(),
   voiceAccent: z.enum(['american', 'british', 'latino', 'south-asian', 'east-asian', 'any']).optional(),
@@ -77,6 +80,8 @@ export function parsePlannerSettings(text: string, allowed: { episodes: readonly
   const r = settingsSchema.safeParse(parsed);
   if (!r.success) return {};
   const out: PlannerSettings = { ...r.data };
+  if (out.learningMode || out.learningModes) out.learningModes = normaliseModes(out.learningModes ?? [out.learningMode!]);
+  delete out.learningMode;
   if (out.episodes !== undefined) out.episodes = nearest(out.episodes, allowed.episodes);
   if (out.lengthMinutes !== undefined) out.lengthMinutes = nearest(out.lengthMinutes, allowed.lengthMinutes);
   if (out.language !== undefined && !allowed.languages.some((l) => l.code === out.language)) delete out.language;
