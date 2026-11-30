@@ -18,8 +18,8 @@ const ONE = { lengthMinutes: 1, episodes: 1, speakerFormat: 'single', learningMo
 async function world() {
   ctx = await createTestContext();
   const app = createApp(ctx);
-  const alice = await signUpVerified(app, ctx, { email: 'alice@example.com' });
-  const bob = await signUpVerified(app, ctx, { email: 'bob@example.com' });
+  const alice = await signUpVerified(app, ctx, { email: 'alice@example.com', feedbackGiven: true });
+  const bob = await signUpVerified(app, ctx, { email: 'bob@example.com', feedbackGiven: true });
   const h = (cookie: string) => ({ cookie, 'content-type': 'application/json', origin: ctx!.env.APP_URL });
   const make = async (cookie: string, topic: string) => {
     const { id } = (await (await app.request('/api/generations', { method: 'POST', headers: h(cookie), body: JSON.stringify({ topic, customization: ONE }) })).json()) as { id: string };

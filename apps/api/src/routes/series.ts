@@ -11,6 +11,7 @@ import { dailyLimitMessage } from './generation';
 import { RegenerateError, regenerateSeries } from '../generation/regenerate';
 import { revertEpisode, RevertError } from '../generation/episode-versions';
 import { requireTerms } from '../terms';
+import { feedbackRequired, feedbackRequiredBody } from '../feedback';
 import { coverLook, coverSvg } from '@thinkmade/brand/cover';
 import { artworkOf, MAX_ARTWORK_REGENERATIONS } from '@thinkmade/shared';
 
@@ -282,6 +283,7 @@ export function seriesRoutes(ctx: AppContext) {
   r.post('/series/:id/episodes', requireVerified(), async (c) => {
     const body = z.strictObject({ count: z.number().int().min(1).max(20) }).safeParse(await c.req.json().catch(() => null));
     if (!body.success) return c.json({ error: 'invalid_request', message: 'Choose how many episodes to add.' }, 400);
+    if (await feedbackRequired(ctx.db, c.var.session!.user)) return c.json(feedbackRequiredBody, 403);
     const { settings } = await ctx.settings.getActive();
     const limited = await dailyLimitMessage(ctx, c.var.session!.user, settings.limits.perUserDailyJobs);
     if (limited) return c.json({ error: 'daily_limit', message: limited }, 429);

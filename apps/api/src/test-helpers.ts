@@ -68,7 +68,7 @@ export async function signUpVerified(
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   app: Hono<any>,
   ctx: Awaited<ReturnType<typeof createTestContext>>,
-  opts: { email: string; password?: string; role?: string; twoFactorEnabled?: boolean },
+  opts: { email: string; password?: string; role?: string; twoFactorEnabled?: boolean; feedbackGiven?: boolean },
 ): Promise<string> {
   const password = opts.password ?? 'correct-horse-battery';
   const headers = { 'content-type': 'application/json', origin: ctx.env.APP_URL };
@@ -80,6 +80,11 @@ export async function signUpVerified(
   if (signUp.status !== 200) throw new Error(`sign-up failed: ${signUp.status}`);
   if (opts.role) {
     await ctx.db.update(schema.user).set({ role: opts.role }).where(eq(schema.user.email, opts.email));
+  }
+  // A listener who has already told us how ThinkMade is going (so making more podcasts isn't held up).
+  if (opts.feedbackGiven) {
+    const [u] = await ctx.db.select({ id: schema.user.id }).from(schema.user).where(eq(schema.user.email, opts.email));
+    await ctx.db.insert(schema.appFeedback).values({ userId: u!.id, rating: 5, comment: 'Feedback given earlier in this test.' });
   }
   const message = [...ctx.email.sent].reverse().find((m) => m.to === opts.email);
   const link = new URL(extractUrl(message!.text));

@@ -33,6 +33,16 @@ export async function signUpAndVerify(page: Page, prefix: string) {
   return email;
 }
 
+/** Answers the feedback form that opens before a listener's second podcast, and closes it. */
+export async function giveFeedback(page: Page) {
+  const feedback = page.getByRole('dialog', { name: 'How is ThinkMade working for you?' });
+  await feedback.waitFor();
+  await feedback.getByRole('button', { name: /4 out of 5/ }).click();
+  await feedback.getByRole('textbox', { name: /what do you like/i }).fill('Clear and useful; I would like longer episodes.');
+  await feedback.getByRole('button', { name: 'Send feedback' }).click();
+  await page.getByRole('button', { name: 'Continue' }).click();
+}
+
 /** Creates a 5-minute, one-episode series through the UI and opens it. */
 export async function createSeries(page: Page, topic = 'Why do projects run late?') {
   await page.getByRole('textbox', { name: /your topic/i }).fill(topic);

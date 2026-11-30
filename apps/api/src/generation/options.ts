@@ -6,10 +6,11 @@ const BITRATE = { compact: 64, balanced: 96, high: 128 } as const;
 export class LimitError extends Error {}
 
 /** Admin defaults, overridden by the user's customisation, never beyond admin limits. */
-export function resolveOptions(settings: AppSettings, input: Pick<CreateGenerationInput, 'customization' | 'visibility' | 'voices' | 'voiceGender' | 'language'>): GenerationOptions {
+export function resolveOptions(settings: AppSettings, input: Pick<CreateGenerationInput, 'customization' | 'visibility' | 'voices' | 'voiceGender' | 'language'>, opts: { admin?: boolean } = {}): GenerationOptions {
   const p = settings.podcast;
   const c = input.customization ?? null;
-  if (c && (c.lengthMinutes > p.maxEpisodeMinutes || c.episodes > p.maxEpisodesPerSeries)) {
+  // Administrators may make podcasts with as many episodes as they like.
+  if (c && (c.lengthMinutes > p.maxEpisodeMinutes || (!opts.admin && c.episodes > p.maxEpisodesPerSeries))) {
     throw new LimitError(`Episodes can be up to ${p.maxEpisodeMinutes} minutes and a series up to ${p.maxEpisodesPerSeries} episodes.`);
   }
   const usable = usableVoices(settings);
@@ -33,7 +34,7 @@ export function resolveOptions(settings: AppSettings, input: Pick<CreateGenerati
     voiceProfiles: settings.voices.profiles,
     ...(input.voices?.length ? { chosenVoices: input.voices } : input.voiceGender ? { voiceGender: input.voiceGender } : {}),
     customized: !!c,
-    limits: { maxEpisodes: p.maxEpisodesPerSeries, maxMinutes: p.maxEpisodeMinutes },
+    limits: { maxEpisodes: opts.admin ? Math.max(p.maxEpisodesPerSeries, 50) : p.maxEpisodesPerSeries, maxMinutes: p.maxEpisodeMinutes },
     bitrateKbps: BITRATE[p.audioQuality],
     maxTokens: settings.limits.maxTokensPerJob,
     maxAudioMinutes: settings.limits.maxAudioMinutesPerJob,

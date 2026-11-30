@@ -41,13 +41,7 @@ export async function startFollowUp(ctx: AppContext, seriesId: string, userId: s
   let options = base.options as Record<string, unknown>;
 
   if (req.kind === 'extend') {
-    const { settings } = await ctx.settings.getActive();
-    // Removed episodes keep their place (they can be replaced), so they count.
-    const shown = episodes.length;
-    const max = settings.podcast.maxEpisodesPerSeries;
-    if (shown + req.count > max) {
-      throw new FollowUpError(400, 'exceeds_limits', shown >= max ? `This series already has the most episodes a series can have (${max}).` : `You can add up to ${max - shown} more episode${max - shown === 1 ? '' : 's'} to this series.`);
-    }
+    // There's no limit to how many episodes an existing podcast can grow to.
     const extendTo = baseState.plan.episodes.length + req.count;
     state.extendTo = extendTo;
     // The new total replaces any count taken from the listener's original words.

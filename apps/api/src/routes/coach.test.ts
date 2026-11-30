@@ -16,7 +16,7 @@ afterEach(async () => {
 async function withEpisode() {
   ctx = await createTestContext();
   const app = createApp(ctx);
-  const cookie = await signUpVerified(app, ctx, { email: 'coach@example.com' });
+  const cookie = await signUpVerified(app, ctx, { email: 'coach@example.com', feedbackGiven: true });
   const headers = { cookie, 'content-type': 'application/json', origin: ctx.env.APP_URL };
   await app.request('/api/generations', { method: 'POST', headers, body: JSON.stringify({ topic: 'Why does my team miss deadlines?', customization: { lengthMinutes: 1, episodes: 1, speakerFormat: 'single', learningMode: 'explore' } }) });
   await runNextJob(ctx.worker!);

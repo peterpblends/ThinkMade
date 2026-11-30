@@ -38,6 +38,7 @@ const AdminModels = lazyNamed(() => import('./screens/admin/models'), 'AdminMode
 const AdminPrompts = lazyNamed(() => import('./screens/admin/prompts'), 'AdminPrompts');
 const AdminQuality = lazyNamed(() => import('./screens/admin/quality'), 'AdminQuality');
 const AdminBugs = lazyNamed(() => import('./screens/admin/bugs'), 'AdminBugs');
+const AdminFeedback = lazyNamed(() => import('./screens/admin/feedback'), 'AdminFeedback');
 const AdminUsers = lazyNamed(() => import('./screens/admin/users'), 'AdminUsers');
 const AdminPublic = lazyNamed(() => import('./screens/admin/public'), 'AdminPublic');
 const AdminPodcasts = lazyNamed(() => import('./screens/admin/podcasts'), 'AdminPodcasts');
@@ -102,6 +103,7 @@ const router = createBrowserRouter([
           { path: 'models', element: page(<AdminModels />) },
           { path: 'prompts', element: page(<AdminPrompts />) },
           { path: 'quality', element: page(<AdminQuality />) },
+          { path: 'feedback', element: page(<AdminFeedback />) },
           { path: 'bugs', element: page(<AdminBugs />) },
           { path: 'users', element: page(<AdminUsers />) },
           { path: 'public', element: page(<AdminPublic />) },
