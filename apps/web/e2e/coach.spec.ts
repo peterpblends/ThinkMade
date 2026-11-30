@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { createSeries, signUpAndVerify } from './helpers';
+import { createSeries, giveFeedback, signUpAndVerify } from './helpers';
 
 test('Coach Me answers, remembers the conversation, and can start a new podcast from it', async ({ page }) => {
   test.setTimeout(180_000);
@@ -16,6 +16,9 @@ test('Coach Me answers, remembers the conversation, and can start a new podcast 
   await page.reload();
   await expect(page.getByRole('log', { name: 'Coaching conversation' })).toContainText('How would this apply to hiring decisions?');
 
+  // After a first podcast, the listener gives feedback before making another.
+  await page.getByRole('button', { name: 'Create a Podcast About This' }).click();
+  await giveFeedback(page);
   await page.getByRole('button', { name: 'Create a Podcast About This' }).click();
   await expect(page).toHaveURL(/\/generations\//);
   await expect(page.getByRole('list', { name: 'Progress' })).toBeVisible();

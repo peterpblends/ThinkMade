@@ -7,6 +7,7 @@ import { LimitError, resolveOptions } from '../generation/options';
 import { restartJob } from '../generation/restart';
 import { requireVerified, type AppVariables } from '../middleware/session';
 import { requireTerms } from '../terms';
+import { feedbackRequired, feedbackRequiredBody, isAdminRole } from '../feedback';
 
 type StepState = 'pending' | 'active' | 'done' | 'failed';
 
@@ -51,12 +52,14 @@ export function generationRoutes(ctx: AppContext) {
       return c.json({ error: 'feature_off', feature: 'mediaUploads', message: 'Photos and videos are turned off right now. Please describe it in words instead.' }, 403);
     }
 
+    // After their first podcast, a listener tells us how it's going before making another.
+    if (await feedbackRequired(ctx.db, user)) return c.json(feedbackRequiredBody, 403);
     const limited = await dailyLimitMessage(ctx, user, settings.limits.perUserDailyJobs);
     if (limited) return c.json({ error: 'daily_limit', message: limited }, 429);
 
     let options;
     try {
-      options = resolveOptions(settings, parsed.data);
+      options = resolveOptions(settings, parsed.data, { admin: isAdminRole(user.role) });
     } catch (err) {
       if (err instanceof LimitError) return c.json({ error: 'exceeds_limits', message: err.message }, 400);
       throw err;

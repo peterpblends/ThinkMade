@@ -9,6 +9,7 @@ import { healthRoutes } from './routes/health';
 import { meRoutes } from './routes/me';
 import { coachImageRoutes } from './routes/coach-images';
 import { termsRoutes } from './terms';
+import { feedbackRoutes } from './feedback';
 import { publicSettingsRoutes } from './routes/settings';
 import { accountRoutes } from './routes/account';
 import { testOnlyRoutes } from './routes/test-only';
@@ -59,6 +60,7 @@ export function createApp(ctx: AppContext) {
   api.route('/', healthRoutes(ctx));
   api.route('/', meRoutes());
   api.route('/', termsRoutes(ctx.db));
+  api.route('/', feedbackRoutes(ctx.db));
   api.route('/', publicSettingsRoutes(ctx));
   api.route('/', accountRoutes(ctx));
   api.route('/', bugReportRoutes(ctx));

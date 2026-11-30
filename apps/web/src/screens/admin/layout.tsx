@@ -12,6 +12,7 @@ const TABS = [
   ['/admin/models', 'AI models', false],
   ['/admin/prompts', 'Prompts', false],
   ['/admin/quality', 'Quality', false],
+  ['/admin/feedback', 'Feedback', false],
   ['/admin/bugs', 'Bug reports', false],
   ['/admin/users', 'People', false],
   ['/admin/public', 'Public content', false],

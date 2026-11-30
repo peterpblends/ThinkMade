@@ -416,19 +416,18 @@ export function RemakeEpisodes({ s }: { s: SeriesDetail }) {
 function AddEpisodes({ s }: { s: SeriesDetail }) {
   const navigate = useNavigate();
   const [error, setError] = useState<string | null>(null);
-  const room = (s.maxEpisodes ?? 0) - s.episodes.length - (s.removedEpisodes?.length ?? 0);
   const add = useMutation({
     mutationFn: (count: number) => api<{ id: string }>(`/api/series/${s.id}/episodes`, { method: 'POST', body: JSON.stringify({ count }) }),
     onSuccess: (r) => navigate(`/generations/${r.id}`),
-    onError: (err) => setError(((err as ApiError).body as { message?: string } | null)?.message ?? 'Could not add episodes. Please try again.'),
+    // When feedback is owed first, the feedback form opens instead of an error.
+    onError: (err) => setError((err as ApiError).code === 'feedback_required' ? null : (((err as ApiError).body as { message?: string } | null)?.message ?? 'Could not add episodes. Please try again.')),
   });
-  if (room <= 0) return null;
   return (
     <Card className="flex flex-col gap-3">
       <h2 className="text-xl">Add more episodes</h2>
       <p className="text-sm text-muted">New episodes continue this series with the same hosts, after episode {s.episodes.length + (s.removedEpisodes?.length ?? 0)}.</p>
       <div className="flex flex-wrap gap-2">
-        {[1, 2, 3, 5].filter((n) => n <= room).map((n) => (
+        {[1, 2, 3, 5, 10].map((n) => (
           <Button key={n} variant="secondary" onClick={() => add.mutate(n)} busy={add.isPending && add.variables === n} disabled={add.isPending}>
             <Plus aria-hidden size={18} /> {n === 1 ? '1 episode' : `${n} episodes`}
           </Button>

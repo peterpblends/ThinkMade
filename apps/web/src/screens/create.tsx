@@ -10,6 +10,7 @@ import { Sheet } from '../components/sheet';
 import { Link } from 'react-router';
 import type { DiscoverResult } from './discover';
 import { CreateForm, type Attachment, type CreateRequest } from './create-form';
+import { openFeedback, useFeedbackStatus } from '../components/feedback-gate';
 
 /** Uploads one attachment: straight to storage when the server offers a presigned URL, else through the API. */
 async function uploadAttachment(a: Attachment): Promise<string> {
@@ -59,6 +60,7 @@ export function CreateScreen() {
   const [status, setStatus] = useState<string | null>(null);
   const [suggestions, setSuggestions] = useState<{ req: CreateRequest; items: Array<Pick<DiscoverResult, 'id' | 'title' | 'description' | 'publicSlug' | 'models'>> } | null>(null);
   const settings = useQuery({ queryKey: ['settings', 'public'], queryFn: () => api<PublicSettings>('/api/settings/public') });
+  const feedback = useFeedbackStatus();
 
   /** Before creating, offer strong public matches (reuse), without adding a step when there are none. */
   const onCreate = async (req: CreateRequest, skipSuggest = false) => {
@@ -123,6 +125,14 @@ export function CreateScreen() {
         <p className="text-[0.875rem] leading-snug text-muted sm:text-[0.95rem] sm:leading-relaxed">{BRAND.purpose}</p>
       </section>
 
+      {feedback.data?.required && (
+        <Notice tone="info">
+          <span>Before your next podcast, please tell us how ThinkMade is working for you. </span>
+          <button type="button" onClick={openFeedback} className="font-semibold text-accent-ink underline underline-offset-4">
+            Share feedback
+          </button>
+        </Notice>
+      )}
       {settings.data ? (
         <CreateForm defaults={settings.data.podcast} media={settings.data.media} voices={settings.data.voices ?? []} {...(settings.data.features ? { features: settings.data.features } : {})} onCreate={(r) => void onCreate(r)} initialTopic={readDraft()} busy={busy} status={status} />
       ) : settings.isError ? (

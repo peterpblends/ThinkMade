@@ -24,6 +24,18 @@ export function adminOpsRoutes(ctx: AppContext) {
   const audit = async (actorId: string, ip: string, action: string, targetType: string, targetId: string | null, before: unknown, after: unknown) =>
     ctx.db.insert(schema.auditLog).values({ actorId, action, targetType, targetId, before: before as never, after: after as never, ip });
 
+  // ---------- Feedback ----------
+  r.get('/feedback', async (c) => {
+    const rows = await ctx.db
+      .select({ id: schema.appFeedback.id, rating: schema.appFeedback.rating, comment: schema.appFeedback.comment, createdAt: schema.appFeedback.createdAt, email: schema.user.email, name: schema.user.name })
+      .from(schema.appFeedback)
+      .leftJoin(schema.user, eq(schema.user.id, schema.appFeedback.userId))
+      .orderBy(desc(schema.appFeedback.createdAt))
+      .limit(500);
+    const [summary] = await ctx.db.select({ count: sql<number>`count(*)::int`, average: sql<number | null>`round(avg(${schema.appFeedback.rating})::numeric, 1)::float` }).from(schema.appFeedback);
+    return c.json({ feedback: rows, count: summary?.count ?? 0, average: summary?.average ?? null });
+  });
+
   // ---------- Bug reports ----------
   r.get('/bugs', async (c) => {
     const status = c.req.query('status');

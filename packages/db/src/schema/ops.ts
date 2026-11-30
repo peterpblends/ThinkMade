@@ -126,3 +126,19 @@ export const rateLimit = pgTable('rate_limit', {
   windowStart: timestamp('window_start', { withTimezone: true }).notNull(),
   count: integer('count').notNull().default(0),
 });
+
+/** What a listener thinks of ThinkMade: asked for once they've made their first podcast. */
+export const appFeedback = pgTable(
+  'app_feedback',
+  {
+    id: id(),
+    userId: text('user_id')
+      .notNull()
+      .references(() => user.id, { onDelete: 'cascade' }),
+    /** 1 (poor) to 5 (excellent). */
+    rating: integer('rating').notNull(),
+    comment: text('comment').notNull(),
+    createdAt: createdAt(),
+  },
+  (t) => [index('app_feedback_user_idx').on(t.userId)],
+);

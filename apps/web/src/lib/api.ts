@@ -9,11 +9,17 @@ export class ApiError extends Error {
     super(`${status} ${code}`);
     // The terms changed since this person last agreed: the app asks them to agree again.
     if (code === 'terms_required' && typeof window !== 'undefined') window.dispatchEvent(new Event(TERMS_REQUIRED_EVENT));
+    // Feedback is owed before making more: the app asks for it.
+    if (code === 'feedback_required' && typeof window !== 'undefined') window.dispatchEvent(new Event(FEEDBACK_REQUIRED_EVENT));
   }
 }
 
 /** Fired when the server needs the person to agree to the current terms first. */
 export const TERMS_REQUIRED_EVENT = 'thinkmade:terms-required';
+/** Fired when the server needs the person's feedback before they make more podcasts or episodes. */
+export const FEEDBACK_REQUIRED_EVENT = 'thinkmade:feedback-required';
+/** Fired to open the feedback form from anywhere in the app. */
+export const OPEN_FEEDBACK_EVENT = 'thinkmade:open-feedback';
 
 /** A reply's JSON. An error page that isn't JSON (a platform error) still becomes an ApiError, not a crash. */
 function parseBody(text: string, ok: boolean): unknown {

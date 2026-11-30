@@ -1,4 +1,5 @@
 import { TermsGate } from './terms-gate';
+import { FeedbackGate } from './feedback-gate';
 import { Navigate, Outlet, useLocation } from 'react-router';
 import { useSession } from '../lib/auth-client';
 import { BottomNav } from './bottom-nav';
@@ -31,6 +32,7 @@ export function AppShell() {
       <BottomNav />
       <UpdatePrompt />
       <TermsGate />
+      <FeedbackGate />
     </div>
   );
 }

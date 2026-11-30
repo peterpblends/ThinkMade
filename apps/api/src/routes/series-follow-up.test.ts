@@ -19,7 +19,7 @@ async function setup() {
   ctx = await createTestContext();
   const app = createApp(ctx);
   const admin = await signUpVerified(app, ctx, { email: 'root@example.com', role: 'admin', twoFactorEnabled: true });
-  const user = await signUpVerified(app, ctx, { email: 'user@example.com' });
+  const user = await signUpVerified(app, ctx, { email: 'user@example.com', feedbackGiven: true });
   const h = (c: string) => ({ cookie: c, 'content-type': 'application/json', origin: ctx!.env.APP_URL });
   return { app, admin, user, h };
 }
@@ -131,14 +131,13 @@ describe('adding episodes to a series', () => {
     expect(eps[2]!.primaryMentalModelId).not.toBe(eps[1]!.primaryMentalModelId);
   });
 
-  it('stays within the most episodes a series may have', async () => {
+  it('has no limit on how many episodes an existing series can grow to', async () => {
     const { app, user, h } = await setup();
     await app.request('/api/generations', { method: 'POST', headers: h(user), body: JSON.stringify({ topic: 'Near the limit', customization: TWO }) });
     await runNextJob(ctx!.worker!);
     const [series] = await ctx!.db.select().from(schema.podcastSeries);
     await ctx!.settings.update({ podcast: { maxEpisodesPerSeries: 3 } }, { id: (await ctx!.db.select().from(schema.user))[0]!.id });
     const res = await app.request(`/api/series/${series!.id}/episodes`, { method: 'POST', headers: h(user), body: JSON.stringify({ count: 2 }) });
-    expect(res.status).toBe(400);
-    expect(((await res.json()) as { message: string }).message).toMatch(/up to 1 more episode/);
+    expect(res.status).toBe(202);
   });
 });
