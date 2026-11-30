@@ -13,7 +13,7 @@ afterEach(async () => {
   ctx = undefined;
 });
 
-const current = { topic: 'Deciding under pressure', episodes: 3, lengthMinutes: 15, speakerFormat: 'single', learningMode: 'explore' };
+const current = { topic: 'Deciding under pressure', episodes: 3, lengthMinutes: 15, speakerFormat: 'single', learningModes: ['explore'] };
 
 async function setup() {
   ctx = await createTestContext();
@@ -51,7 +51,7 @@ describe('planning a podcast by conversation', () => {
     });
     expect(await second.json()).toEqual({
       reply: 'Great, I have set up three short episodes with two hosts to help you decide with more confidence.',
-      settings: { brief: 'I want to make better decisions under pressure at work.', episodes: 3, lengthMinutes: 10, speakerFormat: 'two_hosts', learningMode: 'deepen', ready: true },
+      settings: { brief: 'I want to make better decisions under pressure at work.', episodes: 3, lengthMinutes: 10, speakerFormat: 'two_hosts', learningModes: ['deepen'], ready: true },
     });
   });
 
@@ -81,5 +81,15 @@ describe('planning a podcast by conversation', () => {
     const [user] = await ctx!.db.select().from(schema.user);
     await ctx!.settings.update({ features: { planner: false } }, { id: user!.id });
     expect((await app.request('/api/planner', { method: 'POST', headers, body: JSON.stringify({ messages: [{ role: 'user', content: 'Hi' }], current }) })).status).toBe(403);
+  });
+});
+
+describe('learning modes from the planner', () => {
+  it('reads one, two or all three modes, in order, and an older single mode as one', async () => {
+    const { parsePlannerSettings } = await import('./planner');
+    const allowed = { episodes: [1, 3, 5], lengthMinutes: [5, 10, 15], languages: [{ code: 'en' }] };
+    expect(parsePlannerSettings('Ok.\nSETTINGS: {"learningModes": ["reinforce", "explore"]}', allowed)).toEqual({ learningModes: ['explore', 'reinforce'] });
+    expect(parsePlannerSettings('Ok.\nSETTINGS: {"learningModes": ["explore", "deepen", "reinforce"]}', allowed)).toEqual({ learningModes: ['explore', 'deepen', 'reinforce'] });
+    expect(parsePlannerSettings('Ok.\nSETTINGS: {"learningMode": "deepen"}', allowed)).toEqual({ learningModes: ['deepen'] });
   });
 });

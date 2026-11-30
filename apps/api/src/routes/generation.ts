@@ -99,7 +99,8 @@ export function generationRoutes(ctx: AppContext) {
         userId: user.id,
         inputText: parsed.data.topic || null,
         mediaUploadIds: uploads,
-        learningMode: options.learningMode,
+        // Every mode chosen ("explore,deepen").
+        learningMode: (options.learningModes ?? [options.learningMode]).join(','),
         customization: parsed.data.customization ?? {},
         parentRequestId: null,
         coachingSessionId: parsed.data.coachingSessionId ?? null,

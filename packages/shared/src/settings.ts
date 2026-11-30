@@ -7,6 +7,15 @@ export const visibilitySchema = z.enum(['private', 'public']);
 
 export type SpeakerFormat = z.infer<typeof speakerFormatSchema>;
 export type LearningMode = z.infer<typeof learningModeSchema>;
+export const LEARNING_MODES = learningModeSchema.options;
+/** One, two or all three learning modes, at once. */
+export const learningModesSchema = z.array(learningModeSchema).min(1).max(3);
+
+/** The modes chosen, each once, in the usual order (explore, deepen, reinforce); the default when none are. */
+export function normaliseModes(modes: readonly LearningMode[] | null | undefined, fallback: LearningMode = 'explore'): LearningMode[] {
+  const chosen = LEARNING_MODES.filter((m) => modes?.includes(m));
+  return chosen.length ? chosen : [fallback];
+}
 export type Visibility = z.infer<typeof visibilitySchema>;
 
 /** Durations a user may pick in Customize (minutes). Custom values up to maxEpisodeMinutes are also allowed. */

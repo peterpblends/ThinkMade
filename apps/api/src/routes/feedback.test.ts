@@ -103,3 +103,23 @@ describe('no limit on episodes for an existing podcast', () => {
     expect((await t.create(t.admin, { ...ONE, episodes: 3 })).status).toBe(202);
   }, 120_000);
 });
+
+describe('several learning modes', () => {
+  it('takes one, two or all three modes for a podcast, and an older single mode too', async () => {
+    const t = await setup();
+    const res = await t.create(t.user, { ...ONE, learningMode: undefined, learningModes: ['reinforce', 'explore'] });
+    expect(res.status).toBe(202);
+    const { id } = (await res.json()) as { id: string };
+    const [job] = await ctx!.db.select().from(schema.generationJob).where(eq(schema.generationJob.id, id));
+    expect(job!.options).toMatchObject({ learningMode: 'explore', learningModes: ['explore', 'reinforce'] });
+    const [req] = await ctx!.db.select().from(schema.learningRequest).where(eq(schema.learningRequest.id, job!.learningRequestId));
+    expect(req!.learningMode).toBe('explore,reinforce');
+    // A request from an older app with one mode still works.
+    const old = await t.create(t.admin, { ...ONE, learningMode: 'deepen' });
+    const [oldJob] = await ctx!.db.select().from(schema.generationJob).where(eq(schema.generationJob.id, ((await old.json()) as { id: string }).id));
+    expect(oldJob!.options).toMatchObject({ learningMode: 'deepen', learningModes: ['deepen'] });
+    // Nothing chosen, or an unknown mode, is refused.
+    expect((await t.create(t.admin, { ...ONE, learningModes: [] })).status).toBe(400);
+    expect((await t.create(t.admin, { ...ONE, learningModes: ['wander'] })).status).toBe(400);
+  }, 120_000);
+});

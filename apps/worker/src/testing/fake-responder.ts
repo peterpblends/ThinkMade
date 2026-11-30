@@ -78,7 +78,9 @@ export function fakeResponder(messages: ChatMessage[]): string {
       });
     case 'select_models': {
       const covered: string[] = inp.coveredModels ?? [];
-      const pool = inp.learningMode === 'explore' ? POOL.filter(([s]) => !covered.includes(s)) : POOL;
+      // Explore alone means only models the listener hasn't covered; with deepen or reinforce, covered ones too.
+      const modes: string[] = inp.learningModes ?? [inp.learningMode ?? 'explore'];
+      const pool = modes.every((m) => m === 'explore') ? POOL.filter(([s]) => !covered.includes(s)) : POOL;
       return JSON.stringify({
         models: pool.slice(0, inp.count ?? 3).map(([slug, name, summary], i) => ({ name, slug, summary, category: 'decision-making', relevance: 'Directly useful for the objective.', score: 0.95 - i * 0.05 })),
       });

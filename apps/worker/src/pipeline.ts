@@ -12,7 +12,7 @@ import {
   type ChatMessage,
 } from '@thinkmade/ai';
 import { getActivePrompts, indexSeriesEmbedding, queryRows, schema, settleCancelledSeries, type Db, type ModelStage } from '@thinkmade/db';
-import { APPROACHES, BRAND, fallbackVoices, genderOfName, isGeminiVoice, castHosts, chooseApproach, chooseHosts, chooseShowFormat, distinctCast, DEFAULT_APP_SETTINGS, DEFAULT_PRODUCTION, episodeShowFormat, HOST_IDS, languageInfo, languageInstruction, speaksLanguage, verifyCast, voiceInfo, type GenerationOptions, type GenerationStage, type Host, type ListenerPreferences, type ShowApproach, type ShowFormat } from '@thinkmade/shared';
+import { APPROACHES, BRAND, fallbackVoices, genderOfName, normaliseModes, isGeminiVoice, castHosts, chooseApproach, chooseHosts, chooseShowFormat, distinctCast, DEFAULT_APP_SETTINGS, DEFAULT_PRODUCTION, episodeShowFormat, HOST_IDS, languageInfo, languageInstruction, speaksLanguage, verifyCast, voiceInfo, type GenerationOptions, type GenerationStage, type Host, type ListenerPreferences, type ShowApproach, type ShowFormat } from '@thinkmade/shared';
 import { JobCancelledError, LostLeaseError, PermanentJobError, type WorkerDeps } from './deps';
 import { storageTakeCache } from './take-cache';
 import { overusedModels, rankForVariety } from './model-variety';
@@ -477,6 +477,8 @@ export async function runJob(job: ClaimedJob, deps: WorkerDeps): Promise<'succee
         coaching = { episodeTitle: e?.title ?? '', episodeModel: m?.name ?? null, conversation: msgs.slice(-12).map((x) => ({ role: x.role, content: x.content.slice(0, 1500) })) };
       }
     }
+    // The learning modes the listener chose: one, two or all three (older jobs have only learningMode).
+    const modes = normaliseModes(options.learningModes ?? [options.learningMode]);
     // Continued learning: build on a parent series (explore new models, go deeper, reinforce, or update).
     let parent: { title: string; objective: string | null; modelSlugs: string[]; modelNames: string[]; books: string[]; year: number } | null = null;
     if (request.parentSeriesId) {
@@ -522,7 +524,7 @@ export async function runJob(job: ClaimedJob, deps: WorkerDeps): Promise<'succee
           coachingConversation: coaching,
           spokenTranscript: request.inputTranscript ?? '',
           mediaAnalysis,
-          learningMode: options.learningMode,
+          learningModes: modes,
         }, understandingSchema),
       );
       await db
@@ -700,7 +702,8 @@ export async function runJob(job: ClaimedJob, deps: WorkerDeps): Promise<'succee
       // AI's usual favourites set aside, and still leave enough topic-specific models to fill the series.
       const candidates = Math.min(24, options.episodes + 6);
       // In deepen and reinforce the person's own models are the point, so they are never treated as overused.
-      const focus = new Set(options.learningMode === 'explore' ? [] : [...covered, ...(parent?.modelSlugs ?? [])]);
+      const revisits = modes.includes('deepen') || modes.includes('reinforce');
+      const focus = new Set(revisits ? [...covered, ...(parent?.modelSlugs ?? [])] : []);
       const overused = (await overusedModels(db)).filter((m) => !focus.has(m.slug));
       const sel = await runner.run('select_models', () =>
         chat<ModelSelection>('select_models', SELECT_MODELS_TASK, {
@@ -709,15 +712,16 @@ export async function runJob(job: ClaimedJob, deps: WorkerDeps): Promise<'succee
           context: u.context,
           audience: u.audience,
           keyQuestions: u.keyQuestions,
-          learningMode: options.learningMode,
+          learningModes: modes,
           coveredModels: covered,
           ...(overused.length ? { overusedModels: overused.map((m) => m.name) } : {}),
-          ...(parent && options.learningMode !== 'explore' ? { focusModels: parent.modelSlugs } : {}),
+          ...(parent && revisits ? { focusModels: parent.modelSlugs } : {}),
           count: candidates,
         }, modelSelectionSchema, 6144),
       );
       let models = sel.models;
-      if (options.learningMode === 'explore') models = models.filter((m) => !covered.includes(m.slug));
+      // Explore alone never repeats a model the listener has had; with deepen or reinforce, those are welcome.
+      if (!revisits) models = models.filter((m) => !covered.includes(m.slug));
       models = rankForVariety(models, { overused: overused.map((m) => m.slug), keep: focus });
       if (models.length === 0) throw new PermanentJobError('No new mental models were found for this topic. Try Deepen or Reinforce instead.');
       // Research (and book checks) for a few more than needed, not every candidate.
@@ -732,7 +736,7 @@ export async function runJob(job: ClaimedJob, deps: WorkerDeps): Promise<'succee
           objective: u.objective,
           models: state.models!.map((m) => ({ slug: m.slug, name: m.name, summary: m.summary, ...(m.sourceBook ? { sourceBook: m.sourceBook } : {}) })),
           note: 'Return the models in the same order, keeping each slug exactly as given.',
-          ...(parent && options.learningMode === 'reinforce' ? { avoidBooks: parent.books, instruction: 'Prefer different books from those in avoidBooks.' } : {}),
+          ...(parent && modes.includes('reinforce') ? { avoidBooks: parent.books, instruction: 'Prefer different books from those in avoidBooks.' } : {}),
           ...(parent && request.updateMode ? { publishedAfterYear: parent.year - 1, instruction: 'Prefer books published after publishedAfterYear.' } : {}),
         }, researchSchema);
         const out: ResearchState = {};
@@ -799,7 +803,7 @@ export async function runJob(job: ClaimedJob, deps: WorkerDeps): Promise<'succee
           context: u.context,
           evidence: u.evidence,
           assumptions: u.assumptions,
-          learningMode: options.learningMode,
+          learningModes: modes,
           teachingStyle: options.teachingStyle,
           lengthMinutes: options.lengthMinutes,
           ...listener,
