@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { eq } from 'drizzle-orm';
 import { createToneTts, TtsRateLimitedError, type TtsEngine } from '@thinkmade/ai';
 import { schema } from '@thinkmade/db';
-import { isGeminiVoice } from '@thinkmade/shared';
+import { isGeminiVoice, voiceInfo } from '@thinkmade/shared';
 import { runNextJob } from './index';
 import { harmoniseSeriesVoices, seriesWithMixedVoices } from './harmonise';
 import { makeWorld } from './testing/fixtures';
@@ -14,13 +14,15 @@ afterEach(async () => {
 });
 
 /** Gemini's voices work for the first `takes` requests of the day, then the allowance is used up. */
-function geminiThatRunsOut(takes: number): TtsEngine & { geminiCalls: number } {
+function geminiThatRunsOut(takes: number, opts: { pocket?: boolean } = {}): TtsEngine & { geminiCalls: number; pocket: boolean } {
   const tone = createToneTts();
   const engine = {
     name: 'gemini+tone',
     sampleRate: tone.sampleRate,
     geminiCalls: 0,
-    handles: () => true,
+    // Whether Pocket TTS is running.
+    pocket: opts.pocket ?? true,
+    handles: (v: string) => !v.startsWith('pocket:') || engine.pocket,
     synthesize: async (text: string, voice: string, o?: Parameters<TtsEngine['synthesize']>[2]) => {
       if (voice.startsWith('gemini:')) throw new TtsRateLimitedError('Gemini speech is rate limited (429); try again in 20000s.', 20_000_000);
       return tone.synthesize(text, voice, o);
@@ -81,5 +83,38 @@ describe('a host keeps the same voice in every episode', () => {
     const voices = await voicesByEpisode();
     expect(voices[0]).toEqual(voices[1]);
     expect(await seriesWithMixedVoices(world.deps)).toEqual([]);
+  }, 180_000);
+
+  it('moves a podcast from the older stand-ins to Pocket voices, every episode at once', async () => {
+    world = await makeWorld();
+    const tts = geminiThatRunsOut(2, { pocket: false });
+    world.deps.tts = tts;
+    await world.enqueue('Why do teams miss deadlines?', { episodes: 3, speakerFormat: 'two_hosts' });
+    await runNextJob(world.deps);
+    const before = await voicesByEpisode();
+    expect(Object.values(before[0]!).some((v) => v.startsWith('pocket:'))).toBe(false);
+    expect(before[1]).toEqual(before[0]);
+    // Pocket TTS starts running: the podcast moves to its voices, all episodes together.
+    tts.pocket = true;
+    const [ep] = await world.db.select().from(schema.episode);
+    expect(await seriesWithMixedVoices(world.deps)).toEqual([ep!.seriesId]);
+    expect(await harmoniseSeriesVoices(world.deps, ep!.seriesId)).toBe(3);
+    const after = await voicesByEpisode();
+    expect(Object.values(after[0]!).every((v) => v.startsWith('pocket:'))).toBe(true);
+    expect(after[1]).toEqual(after[0]);
+    expect(after[2]).toEqual(after[0]);
+    // Each host keeps their gender.
+    for (const [name, v] of Object.entries(after[0]!)) expect(voiceInfo(v)!.gender).toBe(voiceInfo(before[0]![name]!)!.gender);
+    expect(await seriesWithMixedVoices(world.deps)).toEqual([]);
+  }, 240_000);
+
+  it('never chooses Pocket voices while Pocket TTS is not running', async () => {
+    world = await makeWorld();
+    world.deps.tts = geminiThatRunsOut(1, { pocket: false });
+    await world.enqueue('Why do teams miss deadlines?', { episodes: 2, speakerFormat: 'two_hosts' });
+    await runNextJob(world.deps);
+    const voices = await voicesByEpisode();
+    expect(Object.values(voices[0]!).some((v) => v.startsWith('pocket:') || isGeminiVoice(v))).toBe(false);
+    expect(voices[1]).toEqual(voices[0]);
   }, 180_000);
 });

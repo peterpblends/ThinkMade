@@ -6,8 +6,8 @@
  */
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { assembleEpisode, createPocketTts, POCKET_VOICES, runFfmpeg, type TtsEngine } from '@thinkmade/ai';
-import { castableByDefault, VOICE_CATALOG } from '@thinkmade/shared';
+import { assembleEpisode, createPocketTts, runFfmpeg, type TtsEngine } from '@thinkmade/ai';
+import { castableByDefault, POCKET_VOICES, VOICE_CATALOG } from '@thinkmade/shared';
 import { createTts } from '../src/index';
 
 const dir = process.env.PROBE_OUT ?? 'probe';
@@ -235,7 +235,7 @@ if (process.env.POCKET_TTS_URL) {
       const secs = a.samples.length / a.sampleRate;
       const p = profile(a.samples, a.sampleRate);
       const heard = p.pitchHz > 165 ? 'female' : p.pitchHz > 0 ? 'male' : '?';
-      pocketReport[v.key] = { listed: v.gender, heard, pitchHz: p.pitchHz, brightnessHz: p.brightnessHz, realTimeFactor: Math.round((secs / ((Date.now() - t0) / 1000)) * 10) / 10, seconds: Math.round(secs * 10) / 10, ...noise(a.samples, a.sampleRate) };
+      pocketReport[v.key] = { listed: v.gender, heard, pitchHz: p.pitchHz, brightnessHz: p.brightnessHz, timbre: p.timbre, realTimeFactor: Math.round((secs / ((Date.now() - t0) / 1000)) * 10) / 10, seconds: Math.round(secs * 10) / 10, ...noise(a.samples, a.sampleRate) };
       console.log('POCKET voice', v.key, JSON.stringify(pocketReport[v.key]));
     } catch (err) {
       pocketReport[v.key] = { error: err instanceof Error ? err.message : String(err) };

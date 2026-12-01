@@ -1,3 +1,4 @@
+import { POCKET_VOICES } from '@thinkmade/shared';
 import type { SpeechAudio, TtsEngine } from './types';
 
 /**
@@ -13,29 +14,6 @@ export interface PocketOptions {
   timeoutMs?: number;
 }
 
-/** Pocket TTS's built-in voices, with the gender their recordings are listed under (checked by the audio probe). */
-export const POCKET_VOICES = [
-  { key: 'jane', name: 'Jane', gender: 'female' },
-  { key: 'anna', name: 'Anna', gender: 'female' },
-  { key: 'eve', name: 'Eve', gender: 'female' },
-  { key: 'mary', name: 'Mary', gender: 'female' },
-  { key: 'vera', name: 'Vera', gender: 'female' },
-  { key: 'caro_davy', name: 'Caro', gender: 'female' },
-  { key: 'azelma', name: 'Azelma', gender: 'female' },
-  { key: 'eponine', name: 'Eponine', gender: 'female' },
-  { key: 'fantine', name: 'Fantine', gender: 'female' },
-  { key: 'alba', name: 'Alba', gender: 'female' },
-  { key: 'charles', name: 'Charles', gender: 'male' },
-  { key: 'george', name: 'George', gender: 'male' },
-  { key: 'michael', name: 'Michael', gender: 'male' },
-  { key: 'paul', name: 'Paul', gender: 'male' },
-  { key: 'jean', name: 'Jean', gender: 'male' },
-  { key: 'bill_boerst', name: 'Bill', gender: 'male' },
-  { key: 'peter_yearsley', name: 'Peter', gender: 'male' },
-  { key: 'stuart_bell', name: 'Stuart', gender: 'male' },
-  { key: 'marius', name: 'Marius', gender: 'male' },
-  { key: 'javert', name: 'Javert', gender: 'male' },
-] as const;
 
 const voiceKey = (voice: string) => voice.replace(/^pocket:/, '');
 

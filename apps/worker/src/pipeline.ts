@@ -99,6 +99,8 @@ export interface JobState {
    * voiced; its remaining episodes keep them, so hosts don't change voice part-way through.
    */
   voiceFallback?: Record<string, string>;
+  /** The podcast's stand-ins were moved to Pocket TTS voices (done once). */
+  voicesOnPocket?: boolean;
   /** Each episode's guest, cast once (by episode number). */
   episodeGuests?: Record<string, Host>;
   /** Episodes (by number) to plan again because a reviewer rejected them. */
@@ -991,6 +993,7 @@ export async function runJob(job: ClaimedJob, deps: WorkerDeps): Promise<'succee
       const [fresh] = await db.select({ state: schema.generationJob.state }).from(schema.generationJob).where(eq(schema.generationJob.id, job.id));
       const fb = (fresh?.state as JobState | undefined)?.voiceFallback;
       if (fb) state.voiceFallback = fb;
+      if ((fresh?.state as JobState | undefined)?.voicesOnPocket) state.voicesOnPocket = true;
     }
 
     const kept = state.plan.episodes.filter((p) => !isRejected(episodes.find((e) => e.number === p.number)!)).length;
@@ -1286,7 +1289,7 @@ export async function runJob(job: ClaimedJob, deps: WorkerDeps): Promise<'succee
       // the podcast) is voiced with matched stand-ins instead of waiting for the allowance to reset.
       const standIns = () => {
         try {
-          state.voiceFallback = fallbackVoices(hosts.map((h) => h.voice), { pool: allowed, existing: state.voiceFallback, others: hosts.filter((h) => !isGeminiVoice(h.voice)).map((h) => h.voice) });
+          state.voiceFallback = fallbackVoices(hosts.map((h) => h.voice), { pool: allowed, existing: state.voiceFallback, others: hosts.filter((h) => !isGeminiVoice(h.voice)).map((h) => h.voice), usable: (v) => deps.tts.handles?.(v) !== false });
         } catch (err) {
           throw new VoiceCheckError(err instanceof Error ? err.message : String(err));
         }

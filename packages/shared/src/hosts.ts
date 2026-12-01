@@ -241,8 +241,15 @@ export function distinctCast(hosts: Host[], opts: { pool: string[]; language?: s
   return { hosts: out, fixes };
 }
 
-/** The most natural non-Gemini voices, best first, used when Gemini's voices can't be (see fallbackVoices). */
-export const FALLBACK_VOICE_ORDER = ['af_heart', 'af_bella', 'am_michael', 'am_fenrir', 'bf_emma', 'bm_george', 'phonon:zoey', 'phonon:juniper', 'phonon:easton', 'phonon:trevor', 'phonon:hadley', 'phonon:miles'];
+/**
+ * The most natural non-Gemini voices, best first, used when Gemini's voices can't be (see fallbackVoices). Pocket's
+ * come first (natural and the same every time); a woman's and a man's alternate, with clearly different pitches
+ * next to each other, so the first two picks of a gender sound like two different people.
+ */
+export const FALLBACK_VOICE_ORDER = [
+  'pocket:jane', 'pocket:michael', 'pocket:vera', 'pocket:george', 'pocket:eve', 'pocket:charles', 'pocket:azelma', 'pocket:paul',
+  'pocket:mary', 'pocket:jean', 'pocket:anna', 'pocket:bill_boerst', 'pocket:fantine', 'pocket:peter_yearsley', 'pocket:stuart_bell',
+  'af_heart', 'af_bella', 'am_michael', 'am_fenrir', 'bf_emma', 'bm_george', 'phonon:zoey', 'phonon:juniper', 'phonon:easton', 'phonon:trevor', 'phonon:hadley', 'phonon:miles'];
 
 /**
  * Stand-in voices for Gemini voices, when Gemini's allowance has run out: for each Gemini voice in this
@@ -252,7 +259,7 @@ export const FALLBACK_VOICE_ORDER = ['af_heart', 'af_bella', 'am_michael', 'am_f
  * Gemini voice is given a distinct stand-in; if that is impossible, it throws rather than let two people share
  * a voice.
  */
-export function fallbackVoices(voices: string[], opts: { pool: string[]; existing?: Record<string, string> | undefined; others?: string[] }): Record<string, string> {
+export function fallbackVoices(voices: string[], opts: { pool: string[]; existing?: Record<string, string> | undefined; others?: string[]; usable?: (voice: string) => boolean }): Record<string, string> {
   const map: Record<string, string> = { ...(opts.existing ?? {}) };
   // Voices heard in this episode: the other speakers' own voices and the stand-ins chosen so far.
   const used = new Set(opts.others ?? []);
@@ -260,15 +267,17 @@ export function fallbackVoices(voices: string[], opts: { pool: string[]; existin
     const i = FALLBACK_VOICE_ORDER.indexOf(id);
     return i < 0 ? FALLBACK_VOICE_ORDER.length : i;
   };
-  const localVoice = (v: VoiceInfo | undefined): v is VoiceInfo => !!v && v.engine !== 'Gemini' && v.speaks.includes('en') && castableByDefault(v);
-  const allowed = opts.pool.map(voiceInfo).filter(localVoice).sort((a, b) => rank(a.id) - rank(b.id));
-  const wider = VOICE_CATALOG.filter((v) => localVoice(v) && !allowed.some((a) => a.id === v.id)).sort((a, b) => rank(a.id) - rank(b.id));
-  const local = [...allowed, ...wider];
+  // Only voices this machine can speak with (Pocket's only while its server runs).
+  const localVoice = (v: VoiceInfo | undefined): v is VoiceInfo => !!v && v.engine !== 'Gemini' && v.speaks.includes('en') && castableByDefault(v) && (opts.usable?.(v.id) ?? true);
+  const allowed = opts.pool.map(voiceInfo).filter(localVoice);
+  const wider = VOICE_CATALOG.filter((v) => localVoice(v) && !allowed.some((a) => a.id === v.id));
+  // The best stand-ins first, whether or not an administrator listed them for casting.
+  const local = [...allowed, ...wider].sort((a, b) => rank(a.id) - rank(b.id));
   for (const voice of [...new Set(voices)]) {
     if (!voice.startsWith('gemini:')) continue;
     const gender = voiceInfo(voice)?.gender;
     const kept = map[voice];
-    if (kept && !used.has(kept) && voiceInfo(kept)?.gender === gender) {
+    if (kept && !used.has(kept) && voiceInfo(kept)?.gender === gender && (opts.usable?.(kept) ?? true)) {
       used.add(kept);
       continue;
     }

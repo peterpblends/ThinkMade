@@ -55,7 +55,7 @@ jobs:
         # waiting to resume must never be stranded by the check.
         run: |
           url=$(printf '%s' "$DATABASE_URL" | sed -E 's/([?&])channel_binding=[^&]*&?/\1/; s/[?&]$//')
-          if n=$(psql "$url" -tAc "select (select count(*) from generation_job where (status = 'queued' and run_after <= now() + interval '40 minutes') or (status = 'running' and locked_until < now())) + (select count(distinct e.series_id) from episode e where e.status = 'ready' and e.script is not null and e.hosts::text like '%gemini:%' and exists (select 1 from generation_job j where j.series_id = e.series_id and j.state ? 'voiceFallback' and j.state->'voiceFallback' <> '{}'::jsonb))" 2>err.txt); then
+          if n=$(psql "$url" -tAc "select (select count(*) from generation_job where (status = 'queued' and run_after <= now() + interval '40 minutes') or (status = 'running' and locked_until < now())) + (select count(distinct e.series_id) from episode e where e.status = 'ready' and e.script is not null and e.hosts::text like '%gemini:%' and exists (select 1 from generation_job j where j.series_id = e.series_id and j.state ? 'voiceFallback' and j.state->'voiceFallback' <> '{}'::jsonb)) + (select count(*) from generation_job j where j.state ? 'voiceFallback' and not (j.state ? 'voicesOnPocket') and exists (select 1 from jsonb_each_text(j.state->'voiceFallback') f where f.value not like 'pocket:%') and exists (select 1 from episode e where e.series_id = j.series_id and e.status = 'ready' and e.script is not null))" 2>err.txt); then
             n=$(printf '%s' "$n" | tr -d '[:space:]')
           elif grep -qiE 'quota|upgrade your plan|suspended|disabled' err.txt; then
             # The database's plan allowance is used up: the app is down until it is raised. Fail loudly so the
@@ -85,6 +85,35 @@ jobs:
         if: github.event_name != 'schedule' || steps.due.outputs.count != '0'
         env:
           SKIP_SPEECH_MODEL: '1'
+      # Pocket TTS (Kyutai; MIT code, CC-BY-4.0 weights): natural, free stand-in voices that sound the same every
+      # time. If it doesn't start, the worker carries on with the other voices (POCKET_TTS_URL stays unset).
+      - uses: actions/setup-python@v5
+        if: github.event_name != 'schedule' || steps.due.outputs.count != '0'
+        with:
+          python-version: '3.12'
+      - name: Cache Pocket TTS
+        if: github.event_name != 'schedule' || steps.due.outputs.count != '0'
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cache/pip
+            ~/.cache/huggingface
+          key: pocket-tts-v1
+      - name: Start Pocket TTS
+        if: github.event_name != 'schedule' || steps.due.outputs.count != '0'
+        run: |
+          pip install pocket-tts --extra-index-url https://download.pytorch.org/whl/cpu || { echo "::warning::Pocket TTS could not be installed"; exit 0; }
+          nohup pocket-tts serve --host 127.0.0.1 --port 8765 > pocket.log 2>&1 &
+          for i in $(seq 1 90); do
+            if curl -sf http://127.0.0.1:8765/ > /dev/null; then
+              echo "POCKET_TTS_URL=http://127.0.0.1:8765" >> "$GITHUB_ENV"
+              echo "Pocket TTS is up"
+              exit 0
+            fi
+            sleep 5
+          done
+          echo "::warning::Pocket TTS did not start; using the other voices"
+          tail -40 pocket.log
       - name: Run queued podcast jobs
         if: github.event_name != 'schedule' || steps.due.outputs.count != '0'
         run: npm run start -w apps/worker

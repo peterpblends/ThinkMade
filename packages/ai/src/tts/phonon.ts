@@ -150,7 +150,7 @@ function localForGemini(voice: string): string {
  * rather than switching an episode's voices midway.
  */
 export function createVoiceRouterTts(
-  engines: { gemini?: (TtsEngine & { available?(): Promise<boolean> }) | undefined; phonon?: TtsEngine | undefined; kokoro: TtsEngine },
+  engines: { gemini?: (TtsEngine & { available?(): Promise<boolean> }) | undefined; pocket?: TtsEngine | undefined; phonon?: TtsEngine | undefined; kokoro: TtsEngine },
   log: (message: string) => void = console.warn,
 ): TtsEngine {
   let phononBroken = false;
@@ -162,9 +162,10 @@ export function createVoiceRouterTts(
     return null;
   };
   return {
-    name: engines.gemini ? 'gemini+phonon+kokoro' : 'phonon+kokoro',
+    name: `${engines.gemini ? 'gemini+' : ''}${engines.pocket ? 'pocket+' : ''}phonon+kokoro`,
     sampleRate: 24_000,
-    handles: (voice: string) => (isGeminiVoice(voice) ? viaGemini(voice) : true),
+    // Pocket voices only when its server is running: a Pocket voice is never swapped for another mid-podcast.
+    handles: (voice: string) => (isGeminiVoice(voice) ? viaGemini(voice) : voice.startsWith('pocket:') ? engines.pocket?.handles?.(voice) === true : true),
     /** Checks once that Gemini can actually speak with this key; if not, its voices aren't offered. */
     prepare() {
       if (!engines.gemini) return Promise.resolve();
@@ -182,6 +183,10 @@ export function createVoiceRouterTts(
     },
     async synthesize(text, voice, speak) {
       if (viaGemini(voice)) return engines.gemini!.synthesize(text, voice, speak);
+      if (voice.startsWith('pocket:')) {
+        if (!engines.pocket) throw new Error('Pocket TTS is not running, so its voices cannot be used.');
+        return engines.pocket.synthesize(text, voice, speak);
+      }
       const fallback = local(text, voice, speak);
       if (fallback) return fallback;
       if (!phononVoice(voice)) return engines.kokoro.synthesize(text, voice, speak);

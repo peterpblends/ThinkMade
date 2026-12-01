@@ -402,7 +402,7 @@ export interface VoiceInfo {
   id: string;
   /** A person's name that suits the voice. */
   name: string;
-  engine: 'Gemini' | 'Phonon' | 'Kokoro';
+  engine: 'Gemini' | 'Phonon' | 'Kokoro' | 'Pocket';
   accent: 'US' | 'UK';
   gender: 'female' | 'male';
   /** Google's description of a Gemini voice (e.g. "warm", "bright"). */
@@ -427,12 +427,38 @@ export function castableByDefault(v: VoiceInfo): boolean {
   return !v.grade || /^[ABC]/.test(v.grade);
 }
 
+/**
+ * Kyutai's Pocket TTS voices (MIT code, CC-BY-4.0 weights): natural, free and the same in every line, made from
+ * fixed reference recordings. Stored as `pocket:<key>`. Genders are as measured by the audio probe (pitch);
+ * Marius, Caro and Eponine are left out because their measured pitch didn't match their listing.
+ */
+export const POCKET_VOICES = [
+  { key: 'jane', name: 'Jane', gender: 'female', accent: 'US' },
+  { key: 'eve', name: 'Eve', gender: 'female', accent: 'US' },
+  { key: 'mary', name: 'Mary', gender: 'female', accent: 'US' },
+  { key: 'anna', name: 'Anna', gender: 'female', accent: 'UK' },
+  { key: 'vera', name: 'Vera', gender: 'female', accent: 'UK' },
+  { key: 'azelma', name: 'Azelma', gender: 'female', accent: 'US' },
+  { key: 'fantine', name: 'Fantine', gender: 'female', accent: 'UK' },
+  { key: 'michael', name: 'Michael', gender: 'male', accent: 'US' },
+  { key: 'george', name: 'George', gender: 'male', accent: 'US' },
+  { key: 'jean', name: 'Jean', gender: 'male', accent: 'US' },
+  { key: 'paul', name: 'Paul', gender: 'male', accent: 'UK' },
+  { key: 'charles', name: 'Charles', gender: 'male', accent: 'UK' },
+  { key: 'bill_boerst', name: 'Bill', gender: 'male', accent: 'US' },
+  { key: 'peter_yearsley', name: 'Peter', gender: 'male', accent: 'UK' },
+  { key: 'stuart_bell', name: 'Stuart', gender: 'male', accent: 'UK' },
+  { key: 'javert', name: 'Javert', gender: 'male', accent: 'UK' },
+  { key: 'alba', name: 'Alba', gender: 'male', accent: 'UK' },
+] as const;
+
 /** Every voice ThinkMade can speak with. */
 /** Kokoro speaks other languages from its Hindi and Spanish voices; its Japanese and Mandarin ones need tools it lacks. */
 const KOKORO_OWN_LANGUAGE: Record<string, LanguageCode> = { e: 'es', h: 'hi' };
 
 export const VOICE_CATALOG: readonly VoiceInfo[] = [
   ...GEMINI_VOICES.map((v) => ({ id: `gemini:${v.key}`, name: v.name, engine: 'Gemini' as const, accent: 'US' as const, gender: v.gender, tone: v.tone, speaks: ['en'] as const })),
+  ...POCKET_VOICES.map((v) => ({ id: `pocket:${v.key}`, name: v.name, engine: 'Pocket' as const, accent: v.accent, gender: v.gender, speaks: ['en'] as const })),
   ...PHONON_VOICES.map((v) => ({ id: `phonon:${v.key}`, name: v.name, engine: 'Phonon' as const, accent: v.accent, gender: v.gender, speaks: ['en'] as const })),
   ...KOKORO_VOICE_INFO.map((v) => ({ id: v.id, name: v.name, engine: 'Kokoro' as const, accent: v.accent, gender: v.gender, grade: v.grade, ...('style' in v ? { style: v.style } : {}), speaks: ['en'] as const })),
   ...PHONON_HERITAGE_VOICES.map((v) => ({ id: `phonon:${v.key}`, name: v.name, engine: 'Phonon' as const, accent: v.accent, gender: v.gender, heritage: v.heritage, speaks: ['en'] as const })),

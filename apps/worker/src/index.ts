@@ -4,6 +4,7 @@ import {
   createGeminiTts,
   createKokoroTts,
   createPhononTts,
+  createPocketTts,
   createVoiceRouterTts,
   createLlm,
   createStorage,
@@ -51,7 +52,9 @@ export function createTts(env: Env): TtsEngine {
   if (provider === 'kokoro') return createVoiceRouterTts({ kokoro }); // Phonon voices map to the closest Kokoro ones
   // Gemini's voices are the most natural; used whenever the key can speak with them (TTS_GEMINI=off turns them off).
   const gemini = env.GEMINI_API_KEY && env.TTS_GEMINI !== 'off' ? createGeminiTts({ apiKey: env.GEMINI_API_KEY }) : undefined;
-  return createVoiceRouterTts({ gemini, phonon: createPhononTts(env.MODEL_CACHE_DIR ? { cacheDir: join(env.MODEL_CACHE_DIR, 'phonon') } : {}), kokoro });
+  // Pocket TTS (natural, free, the same voice every time) when its local server runs (POCKET_TTS_URL).
+  const pocket = env.POCKET_TTS_URL ? createPocketTts({ url: env.POCKET_TTS_URL }) : undefined;
+  return createVoiceRouterTts({ gemini, pocket, phonon: createPhononTts(env.MODEL_CACHE_DIR ? { cacheDir: join(env.MODEL_CACHE_DIR, 'phonon') } : {}), kokoro });
 }
 
 /** Builds worker dependencies from environment variables. */
