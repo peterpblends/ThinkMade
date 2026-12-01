@@ -5,6 +5,8 @@ import {
   assembleEpisode,
   completeJson,
   countWords,
+  hashString,
+  seededRandom,
   LlmError,
   TtsRateLimitedError,
   ProviderNotConfiguredError,
@@ -12,15 +14,16 @@ import {
   type ChatMessage,
 } from '@thinkmade/ai';
 import { getActivePrompts, indexSeriesEmbedding, queryRows, schema, settleCancelledSeries, type Db, type ModelStage } from '@thinkmade/db';
-import { APPROACHES, BRAND, fallbackVoices, genderOfName, normaliseModes, isGeminiVoice, castHosts, chooseApproach, chooseHosts, chooseShowFormat, distinctCast, DEFAULT_APP_SETTINGS, DEFAULT_PRODUCTION, episodeShowFormat, HOST_IDS, languageInfo, languageInstruction, speaksLanguage, verifyCast, voiceInfo, type GenerationOptions, type GenerationStage, type Host, type ListenerPreferences, type ShowApproach, type ShowFormat } from '@thinkmade/shared';
+import { APPROACHES, BRAND, fallbackVoices, genderOfName, normaliseModes, spokenStyle, isGeminiVoice, castHosts, chooseApproach, chooseHosts, chooseShowFormat, distinctCast, DEFAULT_APP_SETTINGS, DEFAULT_PRODUCTION, episodeShowFormat, HOST_IDS, languageInfo, languageInstruction, speaksLanguage, verifyCast, voiceInfo, type GenerationOptions, type GenerationStage, type Host, type ListenerPreferences, type ShowApproach, type ShowFormat } from '@thinkmade/shared';
 import { JobCancelledError, LostLeaseError, PermanentJobError, type WorkerDeps } from './deps';
 import { storageTakeCache } from './take-cache';
+import { harmoniseSeriesVoices } from './harmonise';
 import { overusedModels, rankForVariety } from './model-variety';
 import { voiceTranslation } from './translate';
 import { input, PLAN_TASK, RESEARCH_TASK, SCRIPT_TASK, SELECT_MODELS_TASK, stageSystem, UNDERSTAND_TASK } from './prompts';
 import type { ClaimedJob } from './queue';
 import { analyseUploads, type MediaAnalysis } from './media';
-import { aggregateJudgements, CRITERIA_LABELS, failingCriteria, judgementSchema, judgeWindows, repairScript, scriptChecks, swappedSpeakers, uncastLines, wrongIdentities, VALIDATE_TASK, type EpisodeFormat, type Judgement } from './quality';
+import { aggregateJudgements, CRITERIA_LABELS, failingCriteria, judgementSchema, judgeWindows, fixSpeakers, repairScript, scriptChecks, swappedSpeakers, uncastLines, wrongIdentities, VALIDATE_TASK, type EpisodeFormat, type Judgement } from './quality';
 import { extendLease, requeueJob } from './queue';
 import {
   modelSelectionSchema,
@@ -96,6 +99,8 @@ export interface JobState {
    * voiced; its remaining episodes keep them, so hosts don't change voice part-way through.
    */
   voiceFallback?: Record<string, string>;
+  /** The podcast's stand-ins were moved to Pocket TTS voices (done once). */
+  voicesOnPocket?: boolean;
   /** Each episode's guest, cast once (by episode number). */
   episodeGuests?: Record<string, Host>;
   /** Episodes (by number) to plan again because a reviewer rejected them. */
@@ -979,6 +984,18 @@ export async function runJob(job: ClaimedJob, deps: WorkerDeps): Promise<'succee
       const result = await writeAndVoiceEpisode(planned, row.id, row.speakerFormat as EpisodeFormat, (row.hosts ?? []) as Host[]);
       if (result === 'needs_review') held++;
     }
+    // Every episode of a podcast in the same voices: episodes recorded in Gemini's voices before its allowance
+    // ran out are recorded again with the podcast's stand-ins.
+    if (state.voiceFallback && Object.keys(state.voiceFallback).length) {
+      await saveState(db, job.id, state);
+      const again = await harmoniseSeriesVoices(deps, seriesId!, { signal: stop.signal, onProgress: async () => void (await extendLease(db, job.id, deps.workerId, lease)) });
+      if (again) log('earlier episodes recorded again in the podcast\'s voices', { jobId: job.id, episodes: again });
+      const [fresh] = await db.select({ state: schema.generationJob.state }).from(schema.generationJob).where(eq(schema.generationJob.id, job.id));
+      const fb = (fresh?.state as JobState | undefined)?.voiceFallback;
+      if (fb) state.voiceFallback = fb;
+      if ((fresh?.state as JobState | undefined)?.voicesOnPocket) state.voicesOnPocket = true;
+    }
+
     const kept = state.plan.episodes.filter((p) => !isRejected(episodes.find((e) => e.number === p.number)!)).length;
     if (held > 0 || kept === 0) {
       let notified = false;
@@ -1005,8 +1022,20 @@ export async function runJob(job: ClaimedJob, deps: WorkerDeps): Promise<'succee
         const series = state.hosts?.find((x) => x.id === h.id && x.name === h.name);
         return series ? { ...h, voice: series.voice, ...(series.gender ? { gender: series.gender } : {}) } : h;
       });
-      const cast = verifyCast(locked, { pool, language });
+      // A correction is the same every time (seeded by the podcast) and is kept for the whole podcast, so a
+      // host never gets a different voice in a later episode.
+      const cast = verifyCast(locked, { pool, language, random: seededRandom(hashString(seriesId ?? job.id)) });
       const hosts = cast.hosts;
+      if (cast.fixes.length && state.hosts) {
+        let changed = false;
+        state.hosts = state.hosts.map((sh) => {
+          const fixed = hosts.find((h) => h.id === sh.id && h.name === sh.name);
+          if (!fixed || (fixed.voice === sh.voice && fixed.gender === sh.gender)) return sh;
+          changed = true;
+          return { ...sh, voice: fixed.voice, ...(fixed.gender ? { gender: fixed.gender } : {}) };
+        });
+        if (changed) await saveState(db, job.id, state);
+      }
       if (cast.fixes.length || hosts.some((h, i) => h.voice !== episodeHosts[i]?.voice || h.gender !== episodeHosts[i]?.gender)) {
         if (cast.fixes.length) log('voices corrected before writing', { jobId: job.id, episode: ep.number, fixes: cast.fixes });
         await db.update(schema.episode).set({ hosts }).where(eq(schema.episode.id, episodeId));
@@ -1043,10 +1072,25 @@ export async function runJob(job: ClaimedJob, deps: WorkerDeps): Promise<'succee
       const outOfBudget = () => (progress.tokens ?? 0) >= allowance || state.tokens! >= seriesCap;
       /** Openings, sign-offs and repeated sentences in the wrong place are taken out (see repairScript). */
       const repair = () => {
-        const fixed = repairScript(progress.sections.map((d) => d.segments), { totalSections: ep.sections.length, ...(options.brandMentions ? { brand: BRAND.name } : {}) });
-        if (!fixed.removed.length) return;
+        // A section written with two people's lines the wrong way round is swapped back first (each section is
+        // written on its own, so only the section that has it); then single lines are given back to the person
+        // who says them (two-person episodes); then openings, sign-offs and repeats in the wrong place go.
+        progress.sections.forEach((d, k) => {
+          const pair = swappedSpeakers(d.segments, hosts);
+          if (!pair) return;
+          const [a, b] = pair;
+          d.segments = d.segments.map((x) => (x.speaker === a ? { ...x, speaker: b } : x.speaker === b ? { ...x, speaker: a } : x)) as typeof d.segments;
+          log('swapped speakers put right', { jobId: job.id, episode: ep.number, section: k + 1, hosts: pair.map((id) => hosts.find((h) => h.id === id)?.name) });
+        });
+        // Written English turned into the way people say it ("it is" → "it's", "Furthermore," → "And").
+        if (language === 'en') {
+          for (const d of progress.sections) d.segments = d.segments.map((x) => ({ ...x, text: spokenStyle(x.text) })) as typeof d.segments;
+        }
+        const people = fixSpeakers(progress.sections.map((d) => d.segments), hosts);
+        const fixed = repairScript(people.sections, { totalSections: ep.sections.length, ...(options.brandMentions ? { brand: BRAND.name } : {}) });
+        if (!fixed.removed.length && !people.moved) return;
         progress.sections = progress.sections.map((d, k) => ({ ...d, segments: fixed.sections[k]! as typeof d.segments }));
-        log('script repaired', { jobId: job.id, episode: ep.number, removed: fixed.removed.map((x) => x.slice(0, 80)) });
+        log('script repaired', { jobId: job.id, episode: ep.number, linesToRightSpeaker: people.moved, removed: fixed.removed.map((x) => x.slice(0, 80)) });
       };
       const writeSection = async (i: number, revision?: { notes: string; problems: string[]; previous: string }) => {
         // The exact end of the section before, so the conversation carries on rather than restarting.
@@ -1126,14 +1170,10 @@ export async function runJob(job: ClaimedJob, deps: WorkerDeps): Promise<'succee
 
       for (let i = progress.sections.length; i < ep.sections.length; i++) await writeSection(i);
 
-      /** Lines written for the wrong host from the start (Emma's lines given to Edwin) are given back. */
+      /** Lines written for the wrong person are given back (see repair). */
       const fixSwappedSpeakers = async () => {
-        const pair = swappedSpeakers(progress.sections.flatMap((d) => d.segments), hosts);
-        if (!pair) return;
-        const [a, b] = pair;
-        for (const d of progress.sections) d.segments = d.segments.map((x) => (x.speaker === a ? { ...x, speaker: b } : x.speaker === b ? { ...x, speaker: a } : x)) as typeof d.segments;
+        repair();
         await saveState(db, job.id, state);
-        log('swapped speakers put right', { jobId: job.id, episode: ep.number, hosts: pair.map((id) => hosts.find((h) => h.id === id)?.name) });
       };
 
       // Quality gate: review, revise, and only voice a script that passes (or that a person approved).
@@ -1225,8 +1265,6 @@ export async function runJob(job: ClaimedJob, deps: WorkerDeps): Promise<'succee
 
       spendingOn = null;
       await fixSwappedSpeakers();
-      repair();
-      await saveState(db, job.id, state);
       const done = progress.sections;
       const segments = done.flatMap((d) => d.segments);
       // Last check before audio: every line belongs to a host of this episode who speaks only as themself, and
@@ -1251,7 +1289,7 @@ export async function runJob(job: ClaimedJob, deps: WorkerDeps): Promise<'succee
       // the podcast) is voiced with matched stand-ins instead of waiting for the allowance to reset.
       const standIns = () => {
         try {
-          state.voiceFallback = fallbackVoices(hosts.map((h) => h.voice), { pool: allowed, existing: state.voiceFallback, others: hosts.filter((h) => !isGeminiVoice(h.voice)).map((h) => h.voice) });
+          state.voiceFallback = fallbackVoices(hosts.map((h) => h.voice), { pool: allowed, existing: state.voiceFallback, others: hosts.filter((h) => !isGeminiVoice(h.voice)).map((h) => h.voice), usable: (v) => deps.tts.handles?.(v) !== false });
         } catch (err) {
           throw new VoiceCheckError(err instanceof Error ? err.message : String(err));
         }

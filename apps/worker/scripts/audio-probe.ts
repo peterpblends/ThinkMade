@@ -6,8 +6,8 @@
  */
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { assembleEpisode, runFfmpeg } from '@thinkmade/ai';
-import { castableByDefault, VOICE_CATALOG } from '@thinkmade/shared';
+import { assembleEpisode, createPocketTts, runFfmpeg, type TtsEngine } from '@thinkmade/ai';
+import { castableByDefault, POCKET_VOICES, VOICE_CATALOG } from '@thinkmade/shared';
 import { createTts } from '../src/index';
 
 const dir = process.env.PROBE_OUT ?? 'probe';
@@ -217,6 +217,60 @@ for (let i = 0; i < ids.length; i++) {
 pairs.sort((x, y) => x.semitones + x.timbreDb - (y.semitones + y.timbreDb));
 report.closestPairs = pairs.slice(0, 25);
 console.log('closest same-gender pairs', JSON.stringify(pairs.slice(0, 25)));
+// 4. Pocket TTS (a candidate free engine), when its local server is running: every voice's pitch (to check its
+// gender), how fast it speaks on this machine, and sample conversations to listen to beside the current stand-ins.
+if (process.env.POCKET_TTS_URL) {
+  const pocket = createPocketTts({ url: process.env.POCKET_TTS_URL });
+  const both: TtsEngine = {
+    name: 'pocket+current',
+    sampleRate: rate,
+    handles: (v) => v.startsWith('pocket:') || tts.handles?.(v) !== false,
+    synthesize: (text, v, o) => (v.startsWith('pocket:') ? pocket.synthesize(text, v, o) : tts.synthesize(text, v, o)),
+  };
+  const pocketReport: Record<string, unknown> = {};
+  for (const v of POCKET_VOICES) {
+    try {
+      const t0 = Date.now();
+      const a = await pocket.synthesize(PROFILE_TEXT, `pocket:${v.key}`);
+      const secs = a.samples.length / a.sampleRate;
+      const p = profile(a.samples, a.sampleRate);
+      const heard = p.pitchHz > 165 ? 'female' : p.pitchHz > 0 ? 'male' : '?';
+      pocketReport[v.key] = { listed: v.gender, heard, pitchHz: p.pitchHz, brightnessHz: p.brightnessHz, timbre: p.timbre, realTimeFactor: Math.round((secs / ((Date.now() - t0) / 1000)) * 10) / 10, seconds: Math.round(secs * 10) / 10, ...noise(a.samples, a.sampleRate) };
+      console.log('POCKET voice', v.key, JSON.stringify(pocketReport[v.key]));
+    } catch (err) {
+      pocketReport[v.key] = { error: err instanceof Error ? err.message : String(err) };
+      console.log('POCKET voice failed', v.key, err instanceof Error ? err.message : err);
+    }
+  }
+  report.pocket = pocketReport;
+  const convo = [
+    "Okay, so here's the thing I can't stop thinking about. Ruth had every reason to go home.",
+    'Every reason. Her husband was gone, Naomi told her to leave, and nobody would have blamed her.',
+    "And she just... stays. That's the whole story, really.",
+    "Hm. I mean, it's loyalty, sure. But it's also a decision she makes again every single day.",
+    "Right, and that's what gets me about dating, honestly. We think it's one big choice.",
+    "When it's actually a hundred small ones. Showing up when it's inconvenient.",
+    'So what would that look like on a Tuesday night? For someone listening right now?',
+    "Probably something small. Texting back when you said you would. That's where trust starts.",
+  ];
+  const pairs: Array<[string, string, string]> = [
+    ['pocket-woman-man', 'pocket:jane', 'pocket:charles'],
+    ['pocket-two-women', 'pocket:jane', 'pocket:anna'],
+    ['pocket-two-men', 'pocket:george', 'pocket:michael'],
+    ['current-standins', 'af_heart', 'am_michael'],
+  ];
+  for (const [name, a, b] of pairs) {
+    const out = join(dir, `${name}.mp3`);
+    try {
+      const t0 = Date.now();
+      const r = await assembleEpisode({ turns: convo.map((text, i) => ({ voice: i % 2 ? b : a, speaker: i % 2 ? 'B' : 'A', text })), tts: both, outFile: out, workDir: dir, natural: true });
+      console.log('POCKET sample', name, JSON.stringify({ seconds: Math.round(r.durationSeconds), madeInSeconds: Math.round((Date.now() - t0) / 1000), checks: r.checks }));
+    } catch (err) {
+      console.log('POCKET sample failed', name, err instanceof Error ? err.message : err);
+    }
+  }
+}
+
 writeFileSync(join(dir, 'report.json'), JSON.stringify(report, null, 2));
 // One line a script can pick up from the log.
 console.log(`PROFILES_JSON ${JSON.stringify(Object.fromEntries(Object.entries(profiles).map(([id, p]) => [id, { pitchHz: p.pitchHz, brightnessHz: p.brightnessHz, timbre: p.timbre }])))}`);

@@ -16,13 +16,16 @@ describe('Gemini speech', () => {
     expect(audio.samples.length).toBe(2400);
     const body = bodies[0]!;
     expect(body.generationConfig.responseModalities).toEqual(['AUDIO']);
+    // Neutral labels, so a line that mentions the other person by name never switches the voice.
     expect(body.generationConfig.speechConfig.multiSpeakerVoiceConfig.speakerVoiceConfigs).toEqual([
-      { speaker: 'Sophie', voiceConfig: { prebuiltVoiceConfig: { voiceName: 'Sulafat' } } },
-      { speaker: 'Charles', voiceConfig: { prebuiltVoiceConfig: { voiceName: 'Charon' } } },
+      { speaker: 'Speaker1', voiceConfig: { prebuiltVoiceConfig: { voiceName: 'Sulafat' } } },
+      { speaker: 'Speaker2', voiceConfig: { prebuiltVoiceConfig: { voiceName: 'Charon' } } },
     ]);
     const text = body.contents[0].parts[0].text as string;
-    expect(text).toContain('Sophie: So Kodak built it first.');
-    expect(text).toContain('Charles: Wait, really? [laughs]');
+    expect(text).toContain('Speaker1: So Kodak built it first.');
+    expect(text).toContain('Speaker2: Wait, really? [laughs]');
+    expect(text).toContain('Speaker1 is Sophie, a woman; Speaker2 is Charles, a man.');
+    expect(text).toMatch(/spoken only by the speaker labelled at its start/);
     expect(text).toMatch(/real, relaxed podcast conversation/);
     expect(text).not.toMatch(/\bAI\b|artificial|synthetic/i);
   });
