@@ -31,13 +31,25 @@ const voiceName = (voice: string) => voice.replace(/^gemini:/, '');
  * How the lines should sound. Gemini's speech models follow a director's note in plain words; this one asks
  * for real people talking, not an announcer reading.
  */
-export function directorNote(lines: Array<Pick<DialogueLine, 'speaker'>>, language?: string): string {
-  const people = [...new Set(lines.map((l) => l.speaker))];
+export function directorNote(lines: Array<Pick<DialogueLine, 'speaker'> & Partial<Pick<DialogueLine, 'voice'>>>, language?: string): string {
+  const people = [...new Map(lines.map((l) => [l.speaker, l.voice])).entries()];
   const lang = language && language !== 'en' ? ` Speak in the language the lines are written in.` : '';
-  return people.length > 1
-    ? `Perform this as a real, relaxed podcast conversation between ${people.join(' and ')}: two people who know each other well, talking naturally and warmly, with genuine reactions, natural rhythm and pace, light laughter only where it fits, and no announcer voice. Never read the speaker names aloud.${lang}`
-    : `Perform this as ${people[0] ?? 'the host'} of a podcast, talking naturally to one listener: warm, engaged and conversational, varying pace and energy like a real storyteller, never like an announcer reading.${lang}`;
+  if (people.length > 1) {
+    // Each person is named by a neutral label that never appears in the lines, so a line that mentions the other
+    // person ("Thanks, Sophie") is never taken as a cue to switch voices.
+    const who = people
+      .map(([name, voice], i) => {
+        const gender = GEMINI_VOICES.find((v) => v.key === voiceName(voice ?? ''))?.gender;
+        return `${speakerLabel(i)} is ${name}${gender ? `, a ${gender === 'female' ? 'woman' : 'man'}` : ''}`;
+      })
+      .join('; ');
+    return `Perform this as a real, relaxed podcast conversation: two people who know each other well, talking naturally and warmly, with genuine reactions, natural rhythm and pace, light laughter only where it fits, and no announcer voice. ${who}. Each line is spoken only by the speaker labelled at its start, in that speaker's own voice, even when the line mentions the other person's name. Never read the labels aloud.${lang}`;
+  }
+  return `Perform this as ${people[0]?.[0] ?? 'the host'} of a podcast, talking naturally to one listener: warm, engaged and conversational, varying pace and energy like a real storyteller, never like an announcer reading.${lang}`;
 }
+
+/** The label Gemini knows each person in a conversation by (Speaker1, Speaker2). */
+export const speakerLabel = (i: number) => `Speaker${i + 1}`;
 
 /** Gemini's own expressive cues that may stay in the text (others are removed before speaking). */
 export const SPEECH_CUES = ['laughs', 'chuckles', 'sighs', 'short pause', 'pause'] as const;
@@ -141,9 +153,10 @@ export function createGeminiTts(options: GeminiTtsOptions): TtsEngine & { synthe
       if (people.length > 2) throw new Error('Gemini speaks at most two people in one request.');
       const note = directorNote(lines, speak?.language);
       if (people.length === 1) return generate(`${note}\n\n${lines.map((l) => l.text).join('\n')}`, { voiceConfig: { prebuiltVoiceConfig: { voiceName: voiceName(people[0]![1]) } } });
-      const transcript = lines.map((l) => `${l.speaker}: ${l.text}`).join('\n');
+      const label = new Map(people.map(([speaker], i) => [speaker, speakerLabel(i)]));
+      const transcript = lines.map((l) => `${label.get(l.speaker)}: ${l.text}`).join('\n');
       return generate(`${note}\n\n${transcript}`, {
-        multiSpeakerVoiceConfig: { speakerVoiceConfigs: people.map(([speaker, voice]) => ({ speaker, voiceConfig: { prebuiltVoiceConfig: { voiceName: voiceName(voice) } } })) },
+        multiSpeakerVoiceConfig: { speakerVoiceConfigs: people.map(([speaker, voice]) => ({ speaker: label.get(speaker)!, voiceConfig: { prebuiltVoiceConfig: { voiceName: voiceName(voice) } } })) },
       });
     },
   };

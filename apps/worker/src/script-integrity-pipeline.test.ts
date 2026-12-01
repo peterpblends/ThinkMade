@@ -63,3 +63,29 @@ describe('the ThinkMade intro and outro switch', () => {
     }, 120_000);
   }
 });
+
+describe('every line is recorded in the voice of the person who says it', () => {
+  it("gives a line back to the other host when the writer put it in the wrong person's mouth", async () => {
+    let names: Record<string, string> = {};
+    const responder = (messages: ChatMessage[]) => {
+      const out = fakeResponder(messages);
+      if (stageOf(messages) !== 'script') return out;
+      const inp = inputOf(messages);
+      names = Object.fromEntries((inp.hosts as Array<{ speaker: string; name: string }>).map((h) => [h.speaker, h.name]));
+      if (inp.section?.index !== 1 || inp.continueFrom || inp.revision) return out;
+      const parsed = JSON.parse(out) as { segments: Array<{ speaker: string; text: string }>; summary: string };
+      // Host A asks a question that calls out their own name: it is host B's line.
+      parsed.segments.splice(1, 0, { speaker: 'A', text: `So why did Ruth stay, ${names.A!.split(' ')[0]}?` });
+      return JSON.stringify(parsed);
+    };
+    world = await makeWorld(responder);
+    await world.enqueue('Why did Ruth stay with Naomi?', { episodes: 1, speakerFormat: 'two_hosts', lengthMinutes: 8 });
+    expect(await runNextJob(world.deps)).toBe(true);
+    const [ep] = await world.db.select().from(schema.episode);
+    expect(ep!.status).toBe('ready');
+    const asked = ep!.script!.find((s) => s.text.startsWith('So why did Ruth stay'));
+    expect(asked?.speaker).toBe('B');
+    // The voice it is recorded in is B's.
+    expect(ep!.hosts!.find((h) => h.id === asked!.speaker)!.name).toBe(names.B);
+  }, 120_000);
+});

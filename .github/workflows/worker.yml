@@ -2,7 +2,7 @@
 # The API starts a run when someone creates a podcast (repository_dispatch), a run drains the queue and
 # exits (waiting up to 40 minutes for jobs paused by a rate limit). Every 3 hours a quick database check
 # (under a minute) starts the full run only if a job is due, such as one that waited for a daily AI
-# allowance to reset. One run at a time, so a podcast created mid-run is picked up by the next run.
+# allowance to reset, or a podcast has episodes to record again so all of them share the same voices. One run at a time, so a podcast created mid-run is picked up by the next run.
 # Repository secrets: DATABASE_URL, GROQ_API_KEY, OPENROUTER_API_KEY, GEMINI_API_KEY (optional backup), S3_ENDPOINT, S3_BUCKET,
 # S3_ACCESS_KEY_ID, S3_SECRET_ACCESS_KEY, RESEND_API_KEY (optional), EMAIL_FROM (optional).
 name: Worker
@@ -55,7 +55,7 @@ jobs:
         # waiting to resume must never be stranded by the check.
         run: |
           url=$(printf '%s' "$DATABASE_URL" | sed -E 's/([?&])channel_binding=[^&]*&?/\1/; s/[?&]$//')
-          if n=$(psql "$url" -tAc "select count(*) from generation_job where (status = 'queued' and run_after <= now() + interval '40 minutes') or (status = 'running' and locked_until < now())" 2>err.txt); then
+          if n=$(psql "$url" -tAc "select (select count(*) from generation_job where (status = 'queued' and run_after <= now() + interval '40 minutes') or (status = 'running' and locked_until < now())) + (select count(distinct e.series_id) from episode e where e.status = 'ready' and e.script is not null and e.hosts::text like '%gemini:%' and exists (select 1 from generation_job j where j.series_id = e.series_id and j.state ? 'voiceFallback' and j.state->'voiceFallback' <> '{}'::jsonb))" 2>err.txt); then
             n=$(printf '%s' "$n" | tr -d '[:space:]')
           elif grep -qiE 'quota|upgrade your plan|suspended|disabled' err.txt; then
             # The database's plan allowance is used up: the app is down until it is raised. Fail loudly so the

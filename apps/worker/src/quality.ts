@@ -9,7 +9,7 @@ export { CRITERIA, CRITERIA_LABELS, judgementSchema, VALIDATE_TASK, type Criteri
 type Segment = { speaker: string; text: string };
 
 export interface CheckProblem {
-  code: 'too_short' | 'too_long' | 'announced_labels' | 'one_sided' | 'repetition' | 'unspeakable' | 'stock_phrases' | 'echo_openers' | 'monotone_turns' | 'monologue' | 'name_openers' | 'same_openers' | 'ai_mention' | 'uncast_speaker' | 'wrong_identity' | 'reopening' | 'brand_missing';
+  code: 'too_short' | 'too_long' | 'announced_labels' | 'one_sided' | 'repetition' | 'unspeakable' | 'stock_phrases' | 'echo_openers' | 'monotone_turns' | 'monologue' | 'name_openers' | 'same_openers' | 'ai_mention' | 'uncast_speaker' | 'wrong_identity' | 'reopening' | 'brand_missing' | 'wrong_speaker';
   /** 1-based section number, or null for the whole script. */
   section: number | null;
   message: string;
@@ -39,6 +39,14 @@ export const STOCK_PHRASES: ReadonlyArray<readonly [RegExp, string]> = [
   [/\bin conclusion\b/i, '"in conclusion"'],
   [/\bat the end of the day\b/i, '"at the end of the day"'],
   [/\bwithout further ado\b/i, '"without further ado"'],
+  [/\bit'?s worth noting\b/i, '"it\'s worth noting"'],
+  [/\blet'?s unpack\b/i, '"let\'s unpack"'],
+  [/\btapestry\b/i, '"tapestry"'],
+  [/\ba testament to\b/i, '"a testament to"'],
+  [/\bnavigat(?:e|ing) the complexities\b/i, '"navigate the complexities"'],
+  [/\bin today'?s fast[- ]paced world\b/i, '"in today\'s fast-paced world"'],
+  [/\bi couldn'?t agree more\b/i, '"I couldn\'t agree more"'],
+  [/\byou raise a (?:great|good|valid) point\b/i, '"you raise a great point"'],
 ];
 const AGREEMENT_OPENER = /^\s*(?:exactly|absolutely|totally|right|yes|yeah|great|definitely|i agree|so true)\b[\s,.!—-]/i;
 
@@ -194,6 +202,50 @@ export function wrongIdentities(segments: Segment[], hosts: Array<{ id: string; 
   return out;
 }
 
+/** Words in quotation marks: someone being quoted, not the speaker talking. */
+const withoutQuotes = (text: string) => text.replace(/"[^"]*"|“[^”]*”/g, ' ');
+
+/**
+ * A speaker calling out their own name ("What do you think, Vivian?" said by Vivian, "Vivian, tell them…"):
+ * the line was written for someone else. An introduction ("I'm Vivian") is not calling out.
+ */
+export function selfAddressed(seg: Segment, hosts: Array<{ id: string; name: string }>): boolean {
+  const me = hosts.find((h) => h.id === seg.speaker);
+  const first = me?.name.trim().split(/\s+/)[0];
+  if (!first) return false;
+  const n = escape(first);
+  const text = withoutQuotes(seg.text).replace(new RegExp(`\\b(?:i'?m|i am|my name is|this is|it'?s)\\s+${n}\\b`, 'gi'), ' ');
+  return new RegExp(`(?:^|[.!?…]\\s+|,\\s*|\\b(?:hey|so|okay|ok|well|right|thanks|thank you|and|but)\\s+)${n}\\s*[,?!]|,\\s*${n}\\s*(?:[.?!…](?:\\s|$)|$)`, 'i').test(text);
+}
+
+/** Replies no one makes to their own words: surprise, or agreeing with what they just said themselves. */
+const REACTION = /^\s*(?:wait,?\s+(?:really|what)\??|really\??|no way[.!]?|huh[.!?]?|wow[.!]?|oh,?\s+wow[.!]?|exactly[.!]?|absolutely[.!]?|totally[.!]?|i agree[.!]?)\s*$/i;
+
+/**
+ * Puts lines back with the person who says them, in an episode with two people: a line in which the speaker calls
+ * out their own name, and a reply ("Wait, really?", "Exactly.") straight after the same person's own line, belong to
+ * the other person. With three or more people it can't be known whose they are, so nothing is moved (the checks
+ * send the section back for rewriting instead). Returns the sections and how many lines moved.
+ */
+export function fixSpeakers<T extends Segment>(sections: T[][], hosts: Array<{ id: string; name: string }>): { sections: T[][]; moved: number } {
+  if (hosts.length !== 2) return { sections, moved: 0 };
+  const other = (id: string) => hosts.find((h) => h.id !== id)!.id;
+  let moved = 0;
+  const out = sections.map((segs) => {
+    const fixed: T[] = [];
+    for (const seg of segs) {
+      const prev = fixed.at(-1);
+      const selfReply = !!prev && prev.speaker === seg.speaker && REACTION.test(seg.text);
+      if ((selfAddressed(seg, hosts) && !hosts.some((h) => h.id !== seg.speaker && new RegExp(`\\b${escape(h.name.split(/\s+/)[0]!)}\\b`, 'i').test(withoutQuotes(seg.text)))) || selfReply) {
+        moved++;
+        fixed.push({ ...seg, speaker: other(seg.speaker) });
+      } else fixed.push(seg);
+    }
+    return fixed;
+  });
+  return { sections: out, moved };
+}
+
 /** Fast deterministic checks that do not need a model. */
 export function scriptChecks(sections: Segment[][], opts: { targetWords: number; format: EpisodeFormat; hostIds?: string[]; hosts?: Array<{ id: string; name: string }>; cues?: boolean; brand?: string }): CheckProblem[] {
   const problems: CheckProblem[] = [];
@@ -269,6 +321,12 @@ export function scriptChecks(sections: Segment[][], opts: { targetWords: number;
       const section = sections.findIndex((segs) => uncastLines(segs, opts.hostIds!).length > 0) + 1;
       problems.push({ code: 'uncast_speaker', section, message: `${uncast.length} line(s) are written for speaker ${[...new Set(uncast.map((x) => x.speaker))].join(', ')}, who isn't in this episode. Only ${opts.hostIds.join(', ')} speak; tell any other person's words in the hosts' own narration ("she told him…"), never as their own lines.` });
     }
+  }
+  if (opts.hosts && opts.hosts.length > 1) {
+    sections.forEach((segs, i) => {
+      const self = segs.find((x) => selfAddressed(x, opts.hosts!));
+      if (self) problems.push({ code: 'wrong_speaker', section: i + 1, message: `A line is written for the wrong person: ${opts.hosts!.find((h) => h.id === self.speaker)?.name ?? self.speaker} calls out their own name ("${self.text.slice(0, 60)}"). Give every line to the person who actually says it.` });
+    });
   }
   if (opts.hosts?.length) {
     sections.forEach((segs, i) => {
