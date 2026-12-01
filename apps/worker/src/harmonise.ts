@@ -8,60 +8,76 @@ import type { WorkerDeps } from './deps';
 import { storageTakeCache } from './take-cache';
 
 type Episode = typeof schema.episode.$inferSelect;
+type Person = { id: string; name: string; voice: string };
+interface PodcastVoices {
+  /** Gemini voice → the stand-in it is heard in, for the whole podcast. */
+  voiceFallback: Record<string, string>;
+  /** The podcast's hosts, with the voices they were cast with. */
+  hosts?: Person[];
+  /** Each episode's guest (by episode number), with the voice they were cast with. */
+  episodeGuests?: Record<string, Person>;
+  /** Every episode is in the podcast's stand-in voices (Pocket's while it was running). */
+  voicesMatched?: boolean;
+}
 
 /** Whether Pocket TTS (the most natural free stand-ins) is running on this machine. */
-const pocketReady = (deps: WorkerDeps) => deps.tts.handles?.('pocket:jane') === true;
+const pocketReady = (deps: Pick<WorkerDeps, 'tts'>) => deps.tts.handles?.('pocket:jane') === true;
 
 /**
  * A podcast's voices are the same in every episode. Once Gemini's allowance runs out part-way through a podcast,
- * its later episodes are recorded with stand-in voices; its earlier episodes, recorded with Gemini's voices, are
- * recorded again here with the same stand-ins (from their saved scripts), so a host never changes voice from
- * one episode to the next. A podcast whose stand-ins are older, less natural voices moves to Pocket's when Pocket
- * is running: every episode at once, so they still all match. Returns how many episodes were recorded again.
+ * its later episodes are recorded with stand-in voices; its earlier episodes are recorded again here with the same
+ * stand-ins (from their saved scripts), so a host never changes voice from one episode to the next. A podcast
+ * whose stand-ins are older, less natural voices moves to Pocket's when Pocket is running. Each person is
+ * recognised by who they are in the podcast's cast (not by the voice they were last recorded in), so a move that
+ * takes several runs carries on where it stopped. Returns how many episodes were recorded again.
  */
 export async function harmoniseSeriesVoices(deps: WorkerDeps, seriesId: string, opts: { limit?: number; signal?: AbortSignal; onProgress?: () => Promise<void> } = {}): Promise<number> {
   const { db } = deps;
-  // The podcast's own job (not one voicing a translation) holds its stand-in voices.
+  // The podcast's own job (not one voicing a translation) holds its cast and stand-in voices.
   const jobs = await db.select().from(schema.generationJob).where(eq(schema.generationJob.seriesId, seriesId)).orderBy(desc(schema.generationJob.createdAt));
-  const job = jobs.find((j) => !(j.options as { translate?: unknown }).translate && (j.state as { voiceFallback?: Record<string, string> } | null)?.voiceFallback);
+  const job = jobs.find((j) => !(j.options as { translate?: unknown }).translate && (j.state as Partial<PodcastVoices> | null)?.voiceFallback);
   if (!job) return 0;
-  const state = job.state as { voiceFallback: Record<string, string> };
+  const state = job.state as unknown as PodcastVoices;
   if (!Object.keys(state.voiceFallback).length) return 0;
   const options = job.options as unknown as GenerationOptions;
   const usable = (v: string) => deps.tts.handles?.(v) !== false;
   const pool = options.voicePool ?? DEFAULT_APP_SETTINGS.voices.available;
-  // The stand-ins a voice had before, so episodes recorded with them are recognised.
-  const before = Object.fromEntries(Object.entries(state.voiceFallback).map(([g, v]) => [v, g]));
-  if (pocketReady(deps) && !(job.state as { voicesOnPocket?: boolean }).voicesOnPocket) {
-    if (Object.values(state.voiceFallback).some((v) => !v.startsWith('pocket:'))) {
-      const kept = Object.fromEntries(Object.entries(state.voiceFallback).filter(([, v]) => v.startsWith('pocket:')));
-      state.voiceFallback = fallbackVoices(Object.keys(state.voiceFallback), { pool, existing: kept, usable });
+  const pocket = pocketReady(deps);
+  const save = async (extra: Record<string, unknown> = {}) =>
+    db.execute(
+      sql`update generation_job set state = (state || ${JSON.stringify({ voiceFallback: state.voiceFallback, ...extra })}::jsonb) where series_id = ${seriesId} and state ? 'voiceFallback'`,
+    );
+  if (pocket && Object.values(state.voiceFallback).some((v) => !v.startsWith('pocket:'))) {
+    // Moved to Pocket's voices; a podcast with more guests than Pocket has voices keeps an older one for the rest.
+    const kept = Object.fromEntries(Object.entries(state.voiceFallback).filter(([, v]) => v.startsWith('pocket:')));
+    const moved = fallbackVoices(Object.keys(state.voiceFallback), { pool, existing: kept, usable });
+    if (Object.keys(moved).some((k) => moved[k] !== state.voiceFallback[k])) {
+      state.voiceFallback = moved;
+      await save();
       deps.log?.('podcast moved to Pocket TTS voices', { seriesId, voices: state.voiceFallback });
     }
-    // Every job of the podcast carries the same stand-ins, and the move is made once (a podcast with more guests
-    // than Pocket has voices keeps an older voice for the extra ones, and isn't moved again and again).
-    await db.execute(
-      sql`update generation_job set state = jsonb_set(jsonb_set(state, '{voiceFallback}', ${JSON.stringify(state.voiceFallback)}::jsonb), '{voicesOnPocket}', 'true'::jsonb)
-          where series_id = ${seriesId} and state ? 'voiceFallback'`,
-    );
   }
-  // The voice each host should be heard in: Gemini's voice (or an older stand-in for it) mapped to the podcast's stand-in.
-  const target = (v: string) => {
-    const g = isGeminiVoice(v) ? v : before[v];
-    return g ? (state.voiceFallback[g] ?? v) : v;
+  // The voice someone was cast with: the podcast's host, or this episode's guest.
+  const castVoice = (e: Episode, h: Person) =>
+    state.hosts?.find((x) => x.id === h.id && x.name === h.name)?.voice ?? (state.episodeGuests?.[String(e.number)]?.name === h.name ? state.episodeGuests[String(e.number)]!.voice : undefined) ?? h.voice;
+  // The voice someone should be heard in: a Gemini voice is always heard in the podcast's stand-in.
+  const heardIn = (e: Episode, h: Person) => {
+    const cast = castVoice(e, h);
+    return isGeminiVoice(cast) ? (state.voiceFallback[cast] ?? cast) : cast;
   };
   const [series] = await db.select().from(schema.podcastSeries).where(eq(schema.podcastSeries.id, seriesId));
   if (!series) return 0;
   const mixed = (await db.select().from(schema.episode).where(and(eq(schema.episode.seriesId, seriesId), eq(schema.episode.status, 'ready'))).orderBy(schema.episode.number)).filter(
-    (e) => !!e.script?.length && (e.hosts ?? []).some((h) => isGeminiVoice(h.voice) || target(h.voice) !== h.voice),
+    (e) => !!e.script?.length && (e.hosts ?? []).some((h) => isGeminiVoice(h.voice) || heardIn(e, h) !== h.voice),
   );
-  let done = 0;
-  for (const e of mixed.slice(0, opts.limit ?? Infinity)) {
+  const todo = mixed.slice(0, opts.limit ?? Infinity);
+  for (const e of todo) {
     opts.signal?.throwIfAborted();
-    await revoice(deps, e, series.originalLanguage ?? 'en', options, state, job.id, target, usable, opts.onProgress);
-    done++;
+    await revoice(deps, e, series.originalLanguage ?? 'en', options, state, castVoice, usable, save, opts.onProgress);
   }
-  return done;
+  // Every episode done: the podcast isn't looked at again (unless Pocket wasn't running, to move it later).
+  if (todo.length === mixed.length && (pocket || !Object.values(state.voiceFallback).length)) await save({ voicesMatched: true });
+  return todo.length;
 }
 
 async function revoice(
@@ -69,19 +85,15 @@ async function revoice(
   e: Episode,
   language: string,
   options: GenerationOptions,
-  state: { voiceFallback: Record<string, string> },
-  jobId: string,
-  target: (v: string) => string,
+  state: PodcastVoices,
+  castVoice: (e: Episode, h: Person) => string,
   usable: (v: string) => boolean,
+  save: () => Promise<unknown>,
   onProgress?: () => Promise<void>,
 ) {
   const { db } = deps;
-  // Each host as the person they are (Gemini's voice), whatever they were last recorded in.
-  const hosts = (e.hosts ?? []).map((h) => {
-    const t = target(h.voice);
-    const g = Object.entries(state.voiceFallback).find(([, v]) => v === t)?.[0];
-    return g && t !== h.voice ? { ...h, voice: g } : h;
-  });
+  // Each person as cast (Gemini's voice), whatever they were last recorded in.
+  const hosts = (e.hosts ?? []).map((h) => ({ ...h, voice: castVoice(e, h) }));
   // Stand-ins this podcast already uses are kept; a voice it hasn't mapped yet (a guest) gets its own.
   const map = fallbackVoices(
     hosts.map((h) => h.voice),
@@ -89,7 +101,7 @@ async function revoice(
   );
   if (Object.keys(map).some((k) => state.voiceFallback[k] !== map[k])) {
     state.voiceFallback = map;
-    await db.execute(sql`update generation_job set state = jsonb_set(state, '{voiceFallback}', ${JSON.stringify(map)}::jsonb) where id = ${jobId}`);
+    await save();
   }
   const voiceOf = (id: string) => {
     const v = hosts.find((h) => h.id === id)?.voice ?? hosts[0]?.voice ?? '';
@@ -123,25 +135,25 @@ async function revoice(
       .set({ version, audioKey, audioBytes: audio.bytes, durationSeconds: audio.durationSeconds, hosts: hosts.map((h) => ({ ...h, voice: map[h.voice] ?? h.voice })) })
       .where(eq(schema.episode.id, e.id));
     if (e.audioKey && e.audioKey !== e.previousVersion?.audioKey) await deps.storage.delete(e.audioKey).catch(() => {});
-    deps.log?.('episode recorded again with the podcast\'s stand-in voices', { episode: e.number, seriesId: e.seriesId, voices: hosts.map((h) => `${h.name}=${map[h.voice] ?? h.voice}`) });
+    deps.log?.("episode recorded again with the podcast's stand-in voices", { episode: e.number, seriesId: e.seriesId, voices: hosts.map((h) => `${h.name}=${map[h.voice] ?? h.voice}`) });
   } finally {
     rmSync(workDir, { recursive: true, force: true });
   }
 }
 
 /**
- * Podcasts that have stand-in voices but still have episodes in Gemini's voices (made before this fix), and,
- * while Pocket TTS is running, podcasts whose stand-ins are older voices, to move to Pocket's.
+ * Podcasts that have stand-in voices and may still have episodes in other voices: not yet marked as all matching
+ * (while Pocket TTS is running), or with an episode still in Gemini's voices.
  */
 export async function seriesWithMixedVoices(deps: Pick<WorkerDeps, 'db' | 'tts'>): Promise<string[]> {
-  const pocket = pocketReady(deps as WorkerDeps);
+  const pocket = pocketReady(deps);
   const rows = await queryRows<{ series_id: string }>(
     deps.db,
     sql`select distinct e.series_id from episode e
         join generation_job j on j.series_id = e.series_id and j.state ? 'voiceFallback' and j.state->'voiceFallback' <> '{}'::jsonb
         where e.status = 'ready' and e.script is not null
           and (e.hosts::text like '%gemini:%'
-               or (${pocket} and not (j.state ? 'voicesOnPocket') and exists (select 1 from jsonb_each_text(j.state->'voiceFallback') f where f.value not like 'pocket:%')))`,
+               or (${pocket} and not exists (select 1 from generation_job k where k.series_id = e.series_id and k.state ? 'voicesMatched')))`,
   );
   return rows.map((r) => r.series_id);
 }

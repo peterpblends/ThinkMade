@@ -99,8 +99,8 @@ export interface JobState {
    * voiced; its remaining episodes keep them, so hosts don't change voice part-way through.
    */
   voiceFallback?: Record<string, string>;
-  /** The podcast's stand-ins were moved to Pocket TTS voices (done once). */
-  voicesOnPocket?: boolean;
+  /** Every episode is in the podcast's stand-in voices (Pocket's, while it was running). */
+  voicesMatched?: boolean;
   /** Each episode's guest, cast once (by episode number). */
   episodeGuests?: Record<string, Host>;
   /** Episodes (by number) to plan again because a reviewer rejected them. */
@@ -993,7 +993,7 @@ export async function runJob(job: ClaimedJob, deps: WorkerDeps): Promise<'succee
       const [fresh] = await db.select({ state: schema.generationJob.state }).from(schema.generationJob).where(eq(schema.generationJob.id, job.id));
       const fb = (fresh?.state as JobState | undefined)?.voiceFallback;
       if (fb) state.voiceFallback = fb;
-      if ((fresh?.state as JobState | undefined)?.voicesOnPocket) state.voicesOnPocket = true;
+      if ((fresh?.state as JobState | undefined)?.voicesMatched) state.voicesMatched = true;
     }
 
     const kept = state.plan.episodes.filter((p) => !isRejected(episodes.find((e) => e.number === p.number)!)).length;

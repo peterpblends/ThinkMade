@@ -117,4 +117,26 @@ describe('a host keeps the same voice in every episode', () => {
     expect(Object.values(voices[0]!).some((v) => v.startsWith('pocket:') || isGeminiVoice(v))).toBe(false);
     expect(voices[1]).toEqual(voices[0]);
   }, 180_000);
+
+  it('finishes moving a podcast on a later run when one run stops at its limit', async () => {
+    world = await makeWorld();
+    const tts = geminiThatRunsOut(2, { pocket: false });
+    world.deps.tts = tts;
+    await world.enqueue('Why do teams miss deadlines?', { episodes: 3, speakerFormat: 'two_hosts' });
+    await runNextJob(world.deps);
+    tts.pocket = true;
+    const [ep] = await world.db.select().from(schema.episode);
+    // The first run stops after two episodes.
+    expect(await harmoniseSeriesVoices(world.deps, ep!.seriesId, { limit: 2 })).toBe(2);
+    const partway = await voicesByEpisode();
+    expect(partway[2]).not.toEqual(partway[0]);
+    // The podcast is still waiting, and the next run finishes it.
+    expect(await seriesWithMixedVoices(world.deps)).toEqual([ep!.seriesId]);
+    expect(await harmoniseSeriesVoices(world.deps, ep!.seriesId, { limit: 2 })).toBe(1);
+    const after = await voicesByEpisode();
+    expect(after[1]).toEqual(after[0]);
+    expect(after[2]).toEqual(after[0]);
+    expect(Object.values(after[0]!).every((v) => v.startsWith('pocket:'))).toBe(true);
+    expect(await seriesWithMixedVoices(world.deps)).toEqual([]);
+  }, 240_000);
 });
