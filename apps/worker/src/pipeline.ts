@@ -650,6 +650,8 @@ export async function runJob(job: ClaimedJob, deps: WorkerDeps): Promise<'succee
      * interview series with rotating guests, that episode's own guest, cast once to suit the episode and never
      * reusing a voice or name from elsewhere in the series.
      */
+    // Voices from the listener's recent podcasts: guests avoid them too, so each podcast sounds new.
+    const heardRecently = await recentVoices(db, job.user_id, seriesId);
     const castEpisode = (ep: PlannedEpisode, recast = false): Host[] => {
       const format = formatForEpisode(options.speakerFormat, ep.number);
       const base = episodeHosts(state.hosts!, format);
@@ -672,6 +674,7 @@ export async function runJob(job: ClaimedJob, deps: WorkerDeps): Promise<'succee
           // A guest never sounds like the host they're talking with.
           distinctFrom: base.map((h) => h.voice),
           takenNames: others.map((h) => h.name),
+          recent: heardRecently,
           ids: [HOST_IDS[base.length]!],
         });
         const model = state.models?.find((m) => m.slug === ep.primaryModelSlug)?.name;
