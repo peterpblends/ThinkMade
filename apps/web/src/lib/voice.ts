@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { canRecogniseOnDevice, decodeForSpeech, onDeviceSpeech, onDeviceSpeechEnabled } from './on-device-speech';
+import { cleanTranscript, mergePhrases } from '@thinkmade/shared';
+import { canRecogniseOnDevice, decodeForSpeech, onDeviceSpeech, onDeviceSpeechEnabled, SPEECH_SAMPLE_RATE } from './on-device-speech';
 
 export type VoiceState = 'idle' | 'recording' | 'transcribing' | 'error';
 
@@ -17,6 +18,8 @@ export interface VoiceInput {
 }
 
 const MAX_SECONDS = 90;
+/** The on-device model starts repeating itself on long recordings: longer ones are transcribed on the server. */
+const ON_DEVICE_MAX_SECONDS = 25;
 
 type SpeechRecognitionLike = {
   lang: string;
@@ -83,7 +86,8 @@ export function useVoiceInput(): VoiceInput {
     rec.continuous = true;
     let text = '';
     rec.onresult = (e) => {
-      text = Array.from(e.results).map((r) => r[0]?.transcript ?? '').join(' ').trim();
+      // Merged, not joined: Chrome on Android repeats what was said before in each new phrase.
+      text = mergePhrases(Array.from(e.results).map((r) => r[0]?.transcript ?? ''));
     };
     rec.onerror = (e) => {
       setError(e.error === 'not-allowed' ? 'Microphone permission was denied.' : 'Speech recognition stopped unexpectedly.');
@@ -133,7 +137,8 @@ export function useVoiceInput(): VoiceInput {
         setOnDevice(true);
         setState('transcribing');
         try {
-          const text = await local.transcribe(await decodeForSpeech(new Blob(chunks, { type })));
+          const audio = await decodeForSpeech(new Blob(chunks, { type }));
+          const text = audio.length <= ON_DEVICE_MAX_SECONDS * SPEECH_SAMPLE_RATE ? cleanTranscript(await local.transcribe(audio)) : '';
           if (cancelled.current) return;
           if (text) {
             setTranscript(text);

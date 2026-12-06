@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { createCoachSpeaker, sentences, type CoachSpeaker } from './coach-voice';
 import { createTurnRecorder, type TurnRecorder } from './turn-audio';
+import { cleanTranscript, mergePhrases } from '@thinkmade/shared';
 
 /**
  * A hands-free spoken conversation. After one tap to start (browsers need a tap before using the microphone
@@ -65,8 +66,6 @@ export function isEcho(heard: string, coachText: string): boolean {
 
 /** How long a pause ends the listener's turn (ms): shorter after a finished phrase, longer mid-phrase. */
 export const END_OF_TURN_MS = { final: 650, interim: 1100 } as const;
-/** The browser is sure enough of what it heard to skip the slower, more accurate transcript. */
-const CONFIDENT = 0.8;
 /** A phrase that ends like this ("and", "so", "because"…) usually carries on: wait as for an unfinished phrase. */
 const TRAILING = /\b(and|but|so|or|because|like|the|a|an|to|of|for|with|um|uh|i|my|if|that|which|then)$/i;
 /** Silence after speech the browser didn't recognise (some phones), before the turn ends anyway (ms). */
@@ -79,7 +78,7 @@ const PHANTOM = /^(thank you\.?|thanks for watching!?|you\.?|bye\.?|\.+)$/i;
  * is far more accurate, unless it is empty, a phantom phrase, or clearly about something else.
  */
 export function pickTranscript(heard: string, transcript: string): string {
-  const t = transcript.replace(/\s+/g, ' ').trim();
+  const t = cleanTranscript(transcript);
   if (!t || PHANTOM.test(t)) return heard;
   const h = words(heard);
   if (h.length >= 3) {
@@ -135,8 +134,6 @@ export function useVoiceConversation(
   const active = useRef(false);
   // The listener's current turn: finished phrases (by result index) and the phrase still being recognised.
   const finals = useRef(new Map<number, string>());
-  // How sure the browser was of each finished phrase (0 when it doesn't say).
-  const confidences = useRef(new Map<number, number>());
   const lastWarm = useRef(0);
   const interim = useRef('');
   const turnStart = useRef(0);
@@ -149,11 +146,9 @@ export function useVoiceConversation(
   // Text already sent while the coach was thinking, when the listener carried on speaking.
   const carried = useRef('');
 
-  const turnText = () =>
-    [carried.current, ...[...finals.current.entries()].filter(([i]) => i >= turnStart.current).sort(([a], [b]) => a - b).map(([, t]) => t), interim.current]
-      .join(' ')
-      .replace(/\s+/g, ' ')
-      .trim();
+  // Phrases are merged, not just joined: some browsers (Chrome on Android) repeat everything said so far in
+  // each new phrase, which would otherwise repeat the start of the sentence again and again.
+  const turnText = () => mergePhrases([carried.current, ...[...finals.current.entries()].filter(([i]) => i >= turnStart.current).sort(([a], [b]) => a - b).map(([, t]) => t), interim.current]);
 
   const resetTurn = () => {
     turnStart.current = resultCount.current;
@@ -172,10 +167,9 @@ export function useVoiceConversation(
     clearEndTimer();
     const heard = turnText();
     const transcribe = optionsRef.current.transcribe;
-    // The recording is only transcribed when the browser wasn't sure of what it heard: that skips a round trip.
-    const sure = [...confidences.current.entries()].filter(([i]) => i >= turnStart.current).map(([, c]) => c);
-    const confident = !!heard && !carried.current && sure.length > 0 && sure.every((c) => c >= CONFIDENT);
-    const audio = transcribe && !confident && recorder.current?.marked ? recorder.current.take() : null;
+    // The recording is always transcribed when there is one: the browser's own recognition (even when it says it
+    // is sure) is often wrong, and on some phones repeats itself; what it heard is kept only as a fallback.
+    const audio = transcribe && recorder.current?.marked ? recorder.current.take() : null;
     if ((!heard && !audio) || !active.current) return;
     const cutOffAt = interruptedAfter.current;
     interruptedAfter.current = undefined;
@@ -280,7 +274,7 @@ export function useVoiceConversation(
   /** Called whenever recognition hears something. */
   const onSpeech = useCallback(() => {
     const text = turnText();
-    const fresh = [...finals.current.entries()].filter(([i]) => i >= turnStart.current).map(([, t]) => t).join(' ') + ' ' + interim.current;
+    const fresh = mergePhrases([...[...finals.current.entries()].filter(([i]) => i >= turnStart.current).sort(([a], [b]) => a - b).map(([, t]) => t), interim.current]);
     if (phaseRef.current === 'speaking') {
       // Talking over the coach: stop it and start the listener's turn, unless it's the coach's own voice.
       if (words(fresh).length < BARGE_IN_WORDS || isEcho(fresh, replyText.current)) return;
@@ -331,7 +325,6 @@ export function useVoiceConversation(
         const text = res[0].transcript.trim();
         if (res.isFinal) {
           finals.current.set(offset + i, text);
-          confidences.current.set(offset + i, res[0].confidence ?? 0);
         }
         else latest = `${latest} ${text}`.trim();
       }
@@ -374,7 +367,6 @@ export function useVoiceConversation(
     rec.current?.abort();
     rec.current = null;
     finals.current.clear();
-    confidences.current.clear();
     resultCount.current = 0;
     resetTurn();
     setCoachLine('');
@@ -392,7 +384,6 @@ export function useVoiceConversation(
     speaker.current.prepare();
     active.current = true;
     finals.current.clear();
-    confidences.current.clear();
     resultCount.current = 0;
     resetTurn();
     setPhase('listening');

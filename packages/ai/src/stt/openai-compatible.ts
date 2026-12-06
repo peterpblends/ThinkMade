@@ -1,3 +1,4 @@
+import { cleanTranscript } from '@thinkmade/shared';
 import type { SttEngine } from './types';
 
 export function createOpenAiCompatibleStt(cfg: {
@@ -26,7 +27,8 @@ export function createOpenAiCompatibleStt(cfg: {
       });
       if (!res.ok) throw new Error(`Transcription failed with ${res.status}: ${(await res.text()).slice(0, 200)}`);
       const data = (await res.json()) as { text?: string };
-      return { text: (data.text ?? '').trim() };
+      // Whisper's loops and the lines it "hears" in silence never reach the listener.
+      return { text: cleanTranscript(data.text ?? '') };
     },
   };
 }
@@ -43,7 +45,8 @@ export function createStt(env: Record<string, string | undefined> = process.env)
       name: 'groq-whisper',
       baseUrl: 'https://api.groq.com/openai/v1',
       apiKey: env.GROQ_API_KEY,
-      model: env.STT_MODEL ?? 'whisper-large-v3-turbo',
+      // The full model: noticeably more accurate than the turbo one, and still fast on Groq.
+      model: env.STT_MODEL ?? 'whisper-large-v3',
     });
   }
   return null;
