@@ -41,6 +41,14 @@ describe('api', () => {
     expect(calls).toHaveLength(2);
   });
 
+  it('does not wait on retries when the device is offline: offline features take over at once', async () => {
+    vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
+    const calls = stubFetch(new TypeError('Failed to fetch'));
+    await expect(api('/api/playback/x')).rejects.toBeInstanceOf(TypeError);
+    expect(calls).toHaveLength(1);
+    vi.restoreAllMocks();
+  });
+
   it('never retries a write: it may already have happened', async () => {
     const calls = stubFetch(new TypeError('Load failed'));
     await expect(api('/api/generations', { method: 'POST', body: '{}' })).rejects.toBeInstanceOf(TypeError);

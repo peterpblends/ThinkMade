@@ -119,8 +119,10 @@ export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
       return body as T;
     } catch (err) {
       const retryable = isNetworkError(err) || (err instanceof ApiError && [429, 502, 504].includes(err.status));
-      if (!read || !retryable || attempt >= RETRY_DELAYS_MS.length || init.signal?.aborted) {
-        if (!(err instanceof ApiError && err.status < 500 && err.status !== 429)) reportClientError('api', err, path, attempt + 1);
+      // Offline, there is nothing to wait for: offline features take over at once.
+      const offline = typeof navigator !== 'undefined' && navigator.onLine === false;
+      if (!read || !retryable || offline || attempt >= RETRY_DELAYS_MS.length || init.signal?.aborted) {
+        if (!offline && !(err instanceof ApiError && err.status < 500 && err.status !== 429)) reportClientError('api', err, path, attempt + 1);
         throw err;
       }
       const retryAfter = err instanceof ApiError ? Number(err.body && (err.body as { retryAfterSeconds?: unknown }).retryAfterSeconds) : NaN;
