@@ -32,31 +32,101 @@ function parseBody(text: string, ok: boolean): unknown {
   }
 }
 
-/**
- * What to tell someone when the app can't load from the server: the server's own words when it is briefly
- * unavailable (503), that they seem offline only when their device says so, and otherwise a plain retry.
- */
-export function unreachableMessage(err: unknown): string {
-  if (err instanceof ApiError && err.status === 503) {
-    const message = (err.body as { message?: unknown } | null)?.message;
-    return typeof message === 'string' ? message : 'ThinkMade is briefly unavailable. Please try again in a little while.';
-  }
-  if (typeof navigator !== 'undefined' && navigator.onLine === false) return "You seem to be offline. Please try again when you're connected.";
-  return "ThinkMade can't reach its server right now. Please try again in a moment.";
+/** The request never got an answer: no connection, or it was cut off on the way (iOS: "Load failed"). */
+export function isNetworkError(err: unknown): boolean {
+  return err instanceof TypeError && !(err instanceof ApiError);
 }
 
-/** Same-origin JSON fetch with cookies. Throws ApiError on non-2xx. */
+/**
+ * What to tell someone when a request fails, by what actually went wrong: the server's own words when it is
+ * briefly unavailable (503), "too many requests" when this device asked too often, a server fault, no
+ * answer at all (connection), or a fault in the app itself. Only a real connection failure says the server
+ * can't be reached.
+ */
+export function unreachableMessage(err: unknown): string {
+  if (err instanceof ApiError) {
+    const message = (err.body as { message?: unknown } | null)?.message;
+    if (err.status === 503) return typeof message === 'string' ? message : 'ThinkMade is briefly unavailable. Please try again in a little while.';
+    if (err.status === 429) return 'ThinkMade had a lot of requests from this device just now. Please wait a few seconds and try again.';
+    if (typeof message === 'string') return message;
+    if (err.status >= 500) return 'Something went wrong on our side. Please try again in a moment.';
+    return 'Something went wrong loading this. Please try again.';
+  }
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) return "You seem to be offline. Please try again when you're connected.";
+  if (isNetworkError(err)) return "ThinkMade can't reach its server right now. Please check your connection and try again.";
+  return 'Something went wrong in the app. Please reload the page and try again.';
+}
+
+/** How a failed request failed, in the words the client-error log uses. */
+function errorKind(err: unknown): 'network' | 'server' | 'storage' | 'parse' | 'app' {
+  if (err instanceof ApiError) return 'server';
+  if (err instanceof StorageUploadError) return 'storage';
+  if (isNetworkError(err)) return 'network';
+  if (err instanceof SyntaxError) return 'parse';
+  return 'app';
+}
+
+/** A photo or video could not be sent to storage. */
+export class StorageUploadError extends Error {}
+
+/**
+ * Tells the server, without any content, that a request failed on this device, so failures people see can be
+ * traced. Never throws, and never reports its own failure.
+ */
+export function reportClientError(where: string, err: unknown, request?: string, attempts?: number): void {
+  try {
+    const nav = navigator as Navigator & { standalone?: boolean };
+    const body = {
+      where,
+      kind: errorKind(err),
+      name: err instanceof Error ? err.name : typeof err,
+      ...(err instanceof ApiError ? { status: err.status } : {}),
+      ...(request ? { request: request.split(/[?#]/)[0]!.slice(0, 120) } : {}),
+      ...(attempts ? { attempts } : {}),
+      online: navigator.onLine,
+      standalone: window.matchMedia?.('(display-mode: standalone)').matches || nav.standalone === true,
+      appVersion: ((import.meta.env.VITE_APP_VERSION as string | undefined) ?? 'dev').slice(0, 40),
+      userAgent: navigator.userAgent.slice(0, 200),
+    };
+    void fetch('/api/client-errors', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body), credentials: 'same-origin', keepalive: true }).catch(() => {});
+  } catch {
+    // Reporting is best effort.
+  }
+}
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+/** Waits before each retry of a read: a dropped connection or a busy moment usually passes within seconds. */
+const RETRY_DELAYS_MS = [600, 1800];
+
+/**
+ * Same-origin JSON fetch with cookies. Throws ApiError on non-2xx. Reads (GET) are retried a couple of times
+ * when the connection drops, the platform times out (502/504) or the device asked too often (429), so a
+ * passing hiccup never reaches the screen. Writes are never retried: they may already have happened.
+ */
 export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
   const headers = new Headers(init.headers);
   if (init.body !== undefined && !headers.has('content-type')) headers.set('content-type', 'application/json');
-  const res = await fetch(path, { ...init, headers, credentials: 'same-origin' });
-  const text = await res.text();
-  const body = parseBody(text, res.ok);
-  if (!res.ok) {
-    const code = (body as { error?: string } | null)?.error ?? 'request_failed';
-    throw new ApiError(res.status, code, body);
+  const read = !init.method || init.method.toUpperCase() === 'GET';
+  for (let attempt = 0; ; attempt++) {
+    try {
+      const res = await fetch(path, { ...init, headers, credentials: 'same-origin' });
+      const text = await res.text();
+      const body = parseBody(text, res.ok);
+      if (!res.ok) {
+        const code = (body as { error?: string } | null)?.error ?? 'request_failed';
+        throw new ApiError(res.status, code, body);
+      }
+      return body as T;
+    } catch (err) {
+      const retryable = isNetworkError(err) || (err instanceof ApiError && [429, 502, 504].includes(err.status));
+      if (!read || !retryable || attempt >= RETRY_DELAYS_MS.length || init.signal?.aborted) {
+        if (!(err instanceof ApiError && err.status < 500 && err.status !== 429)) reportClientError('api', err, path, attempt + 1);
+        throw err;
+      }
+      const retryAfter = err instanceof ApiError ? Number(err.body && (err.body as { retryAfterSeconds?: unknown }).retryAfterSeconds) : NaN;
+      await sleep(Number.isFinite(retryAfter) && retryAfter > 0 && retryAfter <= 5 ? retryAfter * 1000 : RETRY_DELAYS_MS[attempt]!);
+    }
   }
-  return body as T;
 }
 
 /**
