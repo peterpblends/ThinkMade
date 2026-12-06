@@ -120,7 +120,7 @@ export function GenerationProgressScreen() {
   const q = useQuery({
     queryKey: ['generation', id],
     queryFn: () => api<GenerationStatus>(`/api/generations/${id}`),
-    refetchInterval: (query) => (query.state.data && TERMINAL.has(query.state.data.status) ? false : 2500),
+    refetchInterval: (query) => (query.state.data && TERMINAL.has(query.state.data.status) ? false : 4000),
   });
   const cancel = useMutation({
     mutationFn: () => api(`/api/generations/${id}/cancel`, { method: 'POST', body: '{}' }),

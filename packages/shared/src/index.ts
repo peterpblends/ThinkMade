@@ -13,3 +13,4 @@ export * from './voice-traits.ts';
 export * from './visuals.ts';
 export * from './legal.ts';
 export * from './spoken.ts';
+export * from './transcript.ts';

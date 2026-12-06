@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { createTestContext, signUpVerified } from './test-helpers';
-import { createApp } from './app';
+import { API_WRITE_LIMIT, createApp } from './app';
 
 type Ctx = Awaited<ReturnType<typeof createTestContext>>;
 let ctx: Ctx | undefined;
@@ -19,6 +19,22 @@ describe('app', () => {
     expect(res.headers.get('strict-transport-security')).toContain('max-age=63072000');
     expect(res.headers.get('x-content-type-options')).toBe('nosniff');
     expect(res.headers.get('referrer-policy')).toBe('strict-origin-when-cross-origin');
+  });
+
+  it('counts reads apart from writes, so a busy listener reading pages is never cut off', async () => {
+    ctx = await createTestContext();
+    const app = createApp(ctx);
+    for (let i = 0; i < API_WRITE_LIMIT + 20; i++) expect((await app.request('/api/health')).status).toBe(200);
+    // Reads did not use up the write allowance.
+    const report = await app.request('/api/client-errors', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ where: 'test', kind: 'network' }) });
+    expect(report.status).toBe(204);
+  });
+
+  it('client error reports accept only content-free fields', async () => {
+    ctx = await createTestContext();
+    const app = createApp(ctx);
+    const bad = await app.request('/api/client-errors', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{"kind":"nonsense"}' });
+    expect(bad.status).toBe(204);
   });
 
   it('me requires a session', async () => {

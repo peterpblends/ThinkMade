@@ -2,7 +2,7 @@ import { useQuery } from '@tanstack/react-query';
 import { useState } from 'react';
 import { useNavigate } from 'react-router';
 import { BRAND } from '@thinkmade/shared';
-import { api, ApiError, unreachableMessage, type PublicSettings } from '../lib/api';
+import { api, ApiError, reportClientError, StorageUploadError, unreachableMessage, type PublicSettings } from '../lib/api';
 import { useSession } from '../lib/auth-client';
 import { InstallCard } from '../components/install';
 import { Button, Notice } from '../components/ui';
@@ -12,6 +12,9 @@ import type { DiscoverResult } from './discover';
 import { CreateForm, type Attachment, type CreateRequest } from './create-form';
 import { openFeedback, useFeedbackStatus } from '../components/feedback-gate';
 
+/** The platform refuses request bodies over about 4.5 MB, so only files under this go through the server. */
+const THROUGH_SERVER_MAX_BYTES = 4 * 1024 * 1024;
+
 /** Uploads one attachment: straight to storage when the server offers a presigned URL, else through the API. */
 async function uploadAttachment(a: Attachment): Promise<string> {
   try {
@@ -19,10 +22,18 @@ async function uploadAttachment(a: Attachment): Promise<string> {
       method: 'POST',
       body: JSON.stringify({ kind: a.kind, contentType: a.file.type, size: a.file.size }),
     });
-    const put = await fetch(presigned.url, { method: 'PUT', headers: presigned.headers, body: a.file });
-    if (!put.ok) throw new Error('Upload failed');
-    await api(`/api/uploads/${presigned.id}/complete`, { method: 'POST', body: '{}' });
-    return presigned.id;
+    let put: Response | null = null;
+    try {
+      put = await fetch(presigned.url, { method: 'PUT', headers: presigned.headers, body: a.file });
+    } catch (err) {
+      reportClientError('upload-storage', err);
+    }
+    if (put?.ok) {
+      await api(`/api/uploads/${presigned.id}/complete`, { method: 'POST', body: '{}' });
+      return presigned.id;
+    }
+    // Storage could not take it straight from this device: a small file can still go through the server.
+    if (a.file.size > THROUGH_SERVER_MAX_BYTES) throw new StorageUploadError(`That ${a.kind === 'video' ? 'video' : 'photo'} could not be uploaded. Please try again, or choose a smaller file.`);
   } catch (err) {
     if (!(err instanceof ApiError && err.code === 'use_direct_upload')) throw err;
   }
@@ -59,7 +70,7 @@ export function CreateScreen() {
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState<string | null>(null);
   const [suggestions, setSuggestions] = useState<{ req: CreateRequest; items: Array<Pick<DiscoverResult, 'id' | 'title' | 'description' | 'publicSlug' | 'models'>> } | null>(null);
-  const settings = useQuery({ queryKey: ['settings', 'public'], queryFn: () => api<PublicSettings>('/api/settings/public') });
+  const settings = useQuery({ queryKey: ['settings', 'public'], queryFn: () => api<PublicSettings>('/api/settings/public'), retry: 3 });
   const feedback = useFeedbackStatus();
 
   /** Before creating, offer strong public matches (reuse), without adding a step when there are none. */
@@ -104,8 +115,11 @@ export function CreateScreen() {
       navigate(`/generations/${id}`);
     } catch (err) {
       const body = err instanceof ApiError ? (err.body as { message?: string } | null) : null;
+      if (!(err instanceof ApiError)) reportClientError('create', err);
       setNotice(
-        body?.message ??
+        err instanceof StorageUploadError
+          ? err.message
+          : body?.message ??
           (err instanceof ApiError
             ? err.status === 415
               ? 'That file is not a photo or video we can read. Please choose a JPEG, PNG, HEIC, MP4 or MOV file.'
@@ -137,7 +151,10 @@ export function CreateScreen() {
         <CreateForm defaults={settings.data.podcast} media={settings.data.media} voices={settings.data.voices ?? []} {...(settings.data.features ? { features: settings.data.features } : {})} onCreate={(r) => void onCreate(r)} initialTopic={readDraft()} busy={busy} status={status} />
       ) : settings.isError ? (
         <Notice tone="error" role="alert">
-          {unreachableMessage(settings.error)}
+          <span>{unreachableMessage(settings.error)} </span>
+          <button type="button" onClick={() => void settings.refetch()} className="font-semibold underline underline-offset-4">
+            Try again
+          </button>
         </Notice>
       ) : (
         <p role="status" className="text-muted">

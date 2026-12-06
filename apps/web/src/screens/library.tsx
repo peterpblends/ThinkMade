@@ -233,7 +233,7 @@ export function LibraryScreen() {
     // Keep progress and episode counts current while a podcast is being made.
     refetchInterval: (query) => (query.state.data?.series.some((x) => x.status === 'generating') ? 5000 : false),
   });
-  const gens = useQuery({ queryKey: ['generations'], queryFn: () => api<{ generations: GenerationListItem[] }>('/api/generations'), enabled: !!user?.emailVerified, refetchInterval: 5000 });
+  const gens = useQuery({ queryKey: ['generations'], queryFn: () => api<{ generations: GenerationListItem[] }>('/api/generations'), enabled: !!user?.emailVerified, staleTime: 0, refetchInterval: (query) => (query.state.data?.generations.some((g) => g.status === 'queued' || g.status === 'running') ? 5000 : false) });
   const generations = gens.data?.generations ?? [];
   const active = generations.filter((g) => g.status === 'queued' || g.status === 'running');
   const seriesList = series.data?.series ?? [];

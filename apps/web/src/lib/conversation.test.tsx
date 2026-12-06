@@ -11,10 +11,10 @@ class FakeRecognition {
   lang = '';
   continuous = false;
   interimResults = false;
-  onresult: ((e: { resultIndex: number; results: Array<{ isFinal: boolean; 0: { transcript: string } }> }) => void) | null = null;
+  onresult: ((e: { resultIndex: number; results: Array<{ isFinal: boolean; 0: { transcript: string; confidence?: number } }> }) => void) | null = null;
   onerror: ((e: { error: string }) => void) | null = null;
   onend: (() => void) | null = null;
-  results: Array<{ isFinal: boolean; 0: { transcript: string } }> = [];
+  results: Array<{ isFinal: boolean; 0: { transcript: string; confidence?: number } }> = [];
   start() {
     FakeRecognition.current = this;
     FakeRecognition.started++;
@@ -22,9 +22,9 @@ class FakeRecognition {
   stop() {}
   abort() {}
   /** The listener says `text`; interim first, then final unless `final` is false. */
-  say(text: string, final = true) {
+  say(text: string, final = true, confidence?: number) {
     const i = this.results.length;
-    this.results.push({ isFinal: final, 0: { transcript: text } });
+    this.results.push({ isFinal: final, 0: { transcript: text, ...(confidence !== undefined ? { confidence } : {}) } });
     this.onresult?.({ resultIndex: i, results: [...this.results] });
   }
 }
@@ -94,6 +94,17 @@ describe('a spoken conversation with the coach', () => {
     const hook = renderHook(() => useVoiceConversation(ask, () => speaker));
     return { hook, ask, turns, signals, speaker, answer: () => act(async () => respond?.('')) };
   }
+
+  it("doesn't repeat words when the browser reports each phrase with everything said before it (Chrome on Android)", () => {
+    const { hook, turns } = setup();
+    act(() => hook.result.current.start());
+    act(() => FakeRecognition.current!.say('I want'));
+    act(() => FakeRecognition.current!.say('I want to learn'));
+    act(() => FakeRecognition.current!.say('I want to learn about dating with faith'));
+    expect(hook.result.current.caption).toBe('I want to learn about dating with faith');
+    act(() => void vi.advanceTimersByTime(END_OF_TURN_MS.final));
+    expect(turns).toEqual([{ text: 'I want to learn about dating with faith' }]);
+  });
 
   it('listens, sends what the listener said once they pause, speaks the reply, and listens again', async () => {
     const { hook, turns, speaker, answer } = setup();
@@ -278,6 +289,20 @@ describe('accurate transcripts of spoken turns', () => {
     await act(async () => void (await Promise.resolve()));
     expect(transcribe).toHaveBeenCalledTimes(1);
     expect(turns).toEqual([{ text: 'How do I deal with pressure at work?' }]);
+  });
+
+  it('uses the recording even when the browser says it is sure of what it (wrongly) heard', async () => {
+    const turns: ConversationTurn[] = [];
+    const ask = vi.fn(async (t: ConversationTurn) => (turns.push(t), 'Okay.'));
+    const transcribe = vi.fn(async () => 'Help me plan a podcast about dating with faith.');
+    const recorder = fakeRecorder();
+    const hook = renderHook(() => useVoiceConversation(ask, () => fakeSpeaker(), 'en-US', { transcribe, recorder: () => recorder }));
+    act(() => hook.result.current.start());
+    act(() => FakeRecognition.current!.say('help me plan a podcast about dating with face', true, 0.95));
+    await act(async () => void vi.advanceTimersByTime(END_OF_TURN_MS.final));
+    await act(async () => void (await Promise.resolve()));
+    expect(transcribe).toHaveBeenCalledTimes(1);
+    expect(turns).toEqual([{ text: 'Help me plan a podcast about dating with faith.' }]);
   });
 
   it("ends a turn on the recording's own silence where the browser recognised nothing", async () => {

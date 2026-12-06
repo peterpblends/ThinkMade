@@ -1,4 +1,4 @@
-import type { Page } from '@playwright/test';
+import { expect, type Page } from '@playwright/test';
 
 export function uniqueEmail(prefix: string) {
   return `${prefix}-${Date.now()}-${Math.floor(Math.random() * 1e6)}@example.com`;
@@ -85,4 +85,13 @@ export async function signInAsAdmin(page: Page) {
   const verify = await page.request.post('/api/auth/two-factor/verify-totp', { data: { code: totp(secret) }, headers: { origin: new URL(page.url()).origin } });
   if (!verify.ok()) throw new Error(`2FA verify failed: ${verify.status()}`);
   return email;
+}
+
+/**
+ * Cancels the podcast being made on the progress screen. Tests that only check a podcast starts call this, so
+ * its episodes don't hold up the single test worker for the tests that follow.
+ */
+export async function cancelGeneration(page: Page) {
+  await page.getByRole('button', { name: 'Cancel', exact: true }).click();
+  await expect(page.getByText('This series was cancelled.')).toBeVisible({ timeout: 30_000 });
 }

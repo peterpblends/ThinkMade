@@ -1,7 +1,8 @@
-import { Hono } from 'hono';
+import { Hono, type Context } from 'hono';
 import type { AppContext } from './create-context';
 import { clientIp, rateLimit } from './middleware/rate-limit';
 import { securityHeaders } from './middleware/security-headers';
+
 import { originCheck } from './middleware/origin-check';
 import { loadSession, requireAdmin, type AppVariables } from './middleware/session';
 import { adminRoutes } from './routes/admin';
@@ -14,6 +15,7 @@ import { publicSettingsRoutes } from './routes/settings';
 import { accountRoutes } from './routes/account';
 import { testOnlyRoutes } from './routes/test-only';
 import { bugReportRoutes } from './routes/bug-reports';
+import { clientErrorRoutes } from './routes/client-errors';
 import { generationRoutes } from './routes/generation';
 import { seriesRoutes } from './routes/series';
 import { transcribeRoutes } from './routes/transcribe';
@@ -23,6 +25,10 @@ import { coachRoutes } from './routes/coach';
 import { plannerRoutes } from './routes/planner';
 import { discoverRoutes, sharePageRoutes } from './routes/discover';
 import { isDatabaseUnavailable, unavailableResponse } from './unavailable';
+
+/** Requests per person (or address) per 15 minutes across the API. */
+export const API_READ_LIMIT = 3000;
+export const API_WRITE_LIMIT = 300;
 
 export function createApp(ctx: AppContext) {
   const app = new Hono<{ Variables: AppVariables }>();
@@ -46,17 +52,13 @@ export function createApp(ctx: AppContext) {
   const api = new Hono<{ Variables: AppVariables }>();
   api.use('*', originCheck(ctx.env.TRUSTED_ORIGINS));
   api.use('*', loadSession(ctx.auth));
-  api.use(
-    '*',
-    rateLimit({
-      db: ctx.db,
-      name: 'api',
-      key: (c) => (c.var as AppVariables).session?.user.id ?? clientIp(c),
-      limit: 300,
-      windowSeconds: 15 * 60,
-      now: ctx.now,
-    }),
-  );
+  // Reads and writes are counted apart. Reads are generous: an open progress screen, a library of covers
+  // and a playing episode add up, and a busy listener must never be told the server is unreachable.
+  // Expensive actions keep their own, tighter limits.
+  const apiKey = (c: Context) => (c.var as AppVariables).session?.user.id ?? clientIp(c);
+  const readLimit = rateLimit({ db: ctx.db, name: 'api-read', key: apiKey, limit: API_READ_LIMIT, windowSeconds: 15 * 60, now: ctx.now });
+  const writeLimit = rateLimit({ db: ctx.db, name: 'api', key: apiKey, limit: API_WRITE_LIMIT, windowSeconds: 15 * 60, now: ctx.now });
+  api.use('*', (c, next) => (c.req.method === 'GET' || c.req.method === 'HEAD' ? readLimit(c, next) : writeLimit(c, next)));
   api.route('/', healthRoutes(ctx));
   api.route('/', meRoutes());
   api.route('/', termsRoutes(ctx.db));
@@ -64,6 +66,7 @@ export function createApp(ctx: AppContext) {
   api.route('/', publicSettingsRoutes(ctx));
   api.route('/', accountRoutes(ctx));
   api.route('/', bugReportRoutes(ctx));
+  api.route('/', clientErrorRoutes());
   api.route('/', generationRoutes(ctx));
   api.route('/', seriesRoutes(ctx));
   api.route('/', transcribeRoutes(ctx));

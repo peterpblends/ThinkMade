@@ -52,6 +52,7 @@
   },
   "overrides": {
     "sharp": "^0.35.5",
-    "image-size": "2.1.0"
+    "image-size": "2.1.0",
+    "onnxruntime-node": "1.31.1"
   }
 }

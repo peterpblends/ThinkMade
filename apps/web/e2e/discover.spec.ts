@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { createSeries, giveFeedback, signUpAndVerify } from './helpers';
+import { cancelGeneration, createSeries, giveFeedback, signUpAndVerify } from './helpers';
 
 test('share a podcast publicly, find it in Discover, and play it signed out', async ({ page, browser }) => {
   test.setTimeout(180_000);
@@ -45,4 +45,5 @@ test('Continue Learning starts a follow-on series', async ({ page }) => {
   await page.getByRole('button', { name: 'Go deeper' }).click();
   await expect(page).toHaveURL(/\/generations\//);
   await expect(page.getByRole('list', { name: 'Progress' })).toBeVisible();
+  await cancelGeneration(page);
 });
