@@ -10,6 +10,8 @@ export interface EpisodeSummary {
   hosts: Array<{ name: string }>;
   plannedMinutes: number | null;
   durationSeconds: number | null;
+  /** Plays: someone listened for 30 seconds or more, once per listener per day. */
+  playCount?: number;
   outcomes: { thinking: string; seeing: string; doing: string } | null;
   keyTakeaways: string[];
   examples: Array<{ title: string; kind: 'real' | 'hypothetical'; summary: string }>;

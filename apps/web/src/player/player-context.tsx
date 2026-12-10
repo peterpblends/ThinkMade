@@ -40,6 +40,24 @@ interface PlayerApi extends PlayerState {
 const Ctx = createContext<PlayerApi | null>(null);
 export const RATES = [0.75, 1, 1.25, 1.5, 1.75, 2] as const;
 const RATE_KEY = 'tm-rate';
+/** A play counts once this much of the episode has been heard (seeking past it doesn't count). */
+export const PLAY_AFTER_SECONDS = 30;
+/** Fired on window when the server counts a play: detail is { episodeId, seriesId, playCount }. */
+export const PLAY_COUNTED_EVENT = 'thinkmade:play-counted';
+
+/** Tells the server about a play. Returns whether it got an answer (so a play heard offline is sent later). */
+async function reportPlay(ep: { id: string; seriesId: string }): Promise<boolean> {
+  try {
+    const res = await fetch(`/api/episodes/${ep.id}/play`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}', credentials: 'same-origin', keepalive: true });
+    if (res.ok) {
+      const body = (await res.json().catch(() => null)) as { playCount?: number } | null;
+      if (typeof body?.playCount === 'number') window.dispatchEvent(new CustomEvent(PLAY_COUNTED_EVENT, { detail: { episodeId: ep.id, seriesId: ep.seriesId, playCount: body.playCount } }));
+    }
+    return res.status < 500;
+  } catch {
+    return false;
+  }
+}
 
 function readRate(): number {
   try {
@@ -60,6 +78,8 @@ export function PlayerProvider({ children, sendProgress = sendProgressOnline, re
   const saved = useRef({ at: 0, positionMs: -1 });
   const currentRef = useRef<PlayableEpisode | null>(null);
   const pendingStart = useRef<number | null>(null);
+  // How much of the current episode has been heard, and whether its play has been reported.
+  const heard = useRef({ seconds: 0, lastTime: 0, reported: false, retryAt: 0 });
 
   const send = useCallback(
     (event: PlaybackEvent['event'], opts?: { keepalive?: boolean; status?: PlaybackEvent['status'] }) => {
@@ -81,6 +101,19 @@ export function PlayerProvider({ children, sendProgress = sendProgressOnline, re
     const update = () => setState((s) => ({ ...s, position: el.currentTime, duration: Number.isFinite(el.duration) ? el.duration : s.duration }));
     el.addEventListener('timeupdate', () => {
       update();
+      // Count what was actually heard: small steps forward while playing, not jumps from seeking.
+      const h = heard.current;
+      const step = el.currentTime - h.lastTime;
+      h.lastTime = el.currentTime;
+      if (!el.paused && step > 0 && step < 2) h.seconds += step;
+      const ep = currentRef.current;
+      if (ep && !h.reported && h.seconds >= PLAY_AFTER_SECONDS && Date.now() >= h.retryAt) {
+        h.reported = true;
+        void reportPlay(ep).then((ok) => {
+          // No answer (offline): try again a minute later while the episode is still playing.
+          if (!ok && currentRef.current?.id === ep.id) Object.assign(heard.current, { reported: false, retryAt: Date.now() + 60_000 });
+        });
+      }
       if (!el.paused && shouldSaveProgress({ lastSavedAt: saved.current.at, now: Date.now(), lastPositionMs: saved.current.positionMs, positionMs: el.currentTime * 1000 })) send('progress');
     });
     el.addEventListener('loadedmetadata', () => {
@@ -126,6 +159,7 @@ export function PlayerProvider({ children, sendProgress = sendProgressOnline, re
       }
       if (currentRef.current && !el.paused) send('pause');
       currentRef.current = episode;
+      heard.current = { seconds: 0, lastTime: (opts?.startAtMs ?? 0) / 1000, reported: false, retryAt: 0 };
       saved.current = { at: Date.now(), positionMs: opts?.startAtMs ?? 0 };
       pendingStart.current = opts?.startAtMs && opts.startAtMs > 0 ? opts.startAtMs : null;
       setState((s) => ({ ...s, current: episode, queue: opts?.queue ?? s.queue, position: (opts?.startAtMs ?? 0) / 1000, duration: episode.durationSeconds ?? 0, error: null, buffering: true }));

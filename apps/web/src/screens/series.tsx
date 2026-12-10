@@ -7,7 +7,7 @@ import { usePlayer, type PlayableEpisode } from '../player/player-context';
 import { DownloadButton } from '../offline/download-button';
 import { startPositionFor } from '../offline/player-adapters';
 import { api, type ApiError } from '../lib/api';
-import { formatDuration } from '../lib/format';
+import { formatDuration, formatPlays } from '../lib/format';
 import type { EpisodeSummary, SeriesDetail } from '../lib/types';
 import { Button, Card, Notice, PageHeader } from '../components/ui';
 import { SeriesOwnerActions, shareLink } from './series-actions';
@@ -120,6 +120,7 @@ function EpisodeCard({ ep, seriesTitle, queue, onShare, language, owner = false,
       <p className="text-sm font-semibold text-muted">
         Episode {ep.number}
         {ep.durationSeconds ? ` · ${formatDuration(ep.durationSeconds)}` : ''}
+        {ep.audioUrl ? ` · ${formatPlays(ep.playCount)}` : ''}
         {ep.hosts.length ? ` · with ${ep.hosts.map((h) => h.name).join(' and ')}` : ''}
       </p>
       <h2 id={`${ep.id}-title`} className="mt-1 text-xl">

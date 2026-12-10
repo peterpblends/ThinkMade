@@ -14,3 +14,13 @@ export function formatClock(seconds: number): string {
   const sec = String(s % 60).padStart(2, '0');
   return h ? `${h}:${String(m).padStart(2, '0')}:${sec}` : `${m}:${sec}`;
 }
+
+/** 0 -> "No plays yet", 1 -> "1 play", 1534 -> "1.5K plays", 2_300_000 -> "2.3M plays". */
+export function formatPlays(count: number | null | undefined): string {
+  const n = Math.max(0, Math.floor(count ?? 0));
+  if (n === 0) return 'No plays yet';
+  if (n === 1) return '1 play';
+  const short = (v: number, unit: string) => `${v >= 100 ? Math.round(v) : Number(v.toFixed(1))}${unit}`;
+  const text = n >= 1_000_000 ? short(n / 1_000_000, 'M') : n >= 1000 ? short(n / 1000, 'K') : String(n);
+  return `${text} plays`;
+}
