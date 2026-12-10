@@ -130,3 +130,20 @@ export const coachingMessage = pgTable(
   },
   (t) => [index('coaching_message_session_idx').on(t.sessionId)],
 );
+
+/**
+ * One row per listener, episode and day a play was counted, so replaying or seeking never counts twice. The
+ * listener is an account, or for someone signed out a one-way hash of their connection (never the address).
+ */
+export const episodePlay = pgTable(
+  'episode_play',
+  {
+    episodeId: text('episode_id')
+      .notNull()
+      .references(() => episode.id, { onDelete: 'cascade' }),
+    listener: text('listener').notNull(),
+    day: text('day').notNull(),
+    createdAt: createdAt(),
+  },
+  (t) => [uniqueIndex('episode_play_uq').on(t.episodeId, t.listener, t.day), index('episode_play_created_idx').on(t.createdAt)],
+);

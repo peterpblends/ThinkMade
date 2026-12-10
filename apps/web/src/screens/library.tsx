@@ -4,7 +4,7 @@ import { Link } from 'react-router';
 import { CheckCircle2, Download, Heart, Library as LibraryIcon, LoaderCircle, Play, PlayCircle, Search } from 'lucide-react';
 import { api } from '../lib/api';
 import { useSession } from '../lib/auth-client';
-import { formatDuration } from '../lib/format';
+import { formatDuration, formatPlays } from '../lib/format';
 import type { SeriesListItem } from '../lib/types';
 import { usePlayer, type PlayableEpisode } from '../player/player-context';
 import { Notice, PageHeader } from '../components/ui';
@@ -22,6 +22,7 @@ export interface LibraryEpisode {
   title: string;
   description: string;
   durationSeconds: number | null;
+  playCount?: number;
   positionMs: number;
   listenStatus: 'not_started' | 'in_progress' | 'completed';
   favorite: boolean;
@@ -73,6 +74,7 @@ export function EpisodeRow({ e, queue, extra }: { e: LibraryEpisode; queue: Libr
         <p className="truncate text-sm text-muted">
           {e.primaryModel?.name ?? e.seriesTitle}
           {e.durationSeconds ? ` · ${formatDuration(e.durationSeconds)}` : ''}
+          {e.playCount !== undefined ? ` · ${formatPlays(e.playCount)}` : ''}
           {e.listenStatus === 'completed' ? ' · Completed' : e.listenStatus === 'in_progress' ? ` · ${formatDuration(Math.max(60, (e.durationSeconds ?? 0) - e.positionMs / 1000))} left` : ''}
         </p>
         {e.listenStatus === 'in_progress' && (

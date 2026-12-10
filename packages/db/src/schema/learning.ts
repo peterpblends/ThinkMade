@@ -195,6 +195,8 @@ export const episode = pgTable(
     version: integer('version').notNull().default(1),
     /** The version before the latest remake, so the listener can go back to it. */
     previousVersion: jsonb('previous_version').$type<EpisodeVersion>(),
+    /** Plays: someone listened for at least 30 seconds, counted once per listener per day. */
+    playCount: integer('play_count').notNull().default(0),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },

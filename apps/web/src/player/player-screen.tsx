@@ -3,7 +3,7 @@ import { useState } from 'react';
 import { Link, useNavigate } from 'react-router';
 import { BookOpen, ChevronLeft, CircleCheck, Heart, MessageCircleQuestion, Pause, Play, RotateCcw, RotateCw, Share2, SkipForward, Star } from 'lucide-react';
 import { api } from '../lib/api';
-import { formatClock } from '../lib/format';
+import { formatClock, formatPlays } from '../lib/format';
 import type { EpisodeSummary } from '../lib/types';
 import { LogoSymbol } from '../components/logo';
 import { Notice } from '../components/ui';
@@ -157,6 +157,7 @@ export function PlayerScreen() {
           <p className="text-muted">
             <Link to={`/series/${ep.seriesId}`} className="underline-offset-4 hover:underline">{ep.seriesTitle}</Link> · Episode {ep.number}
           </p>
+          {detail.data && <p className="mt-1 text-sm text-muted">{formatPlays(detail.data.playCount)}</p>}
         </div>
       </div>
 

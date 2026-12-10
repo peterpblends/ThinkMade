@@ -12,6 +12,8 @@ import { RegenerateError, regenerateSeries } from '../generation/regenerate';
 import { revertEpisode, RevertError } from '../generation/episode-versions';
 import { requireTerms } from '../terms';
 import { feedbackRequired, feedbackRequiredBody } from '../feedback';
+import { listenerKey, recordPlay } from '../plays';
+import { clientIp } from '../middleware/rate-limit';
 import { coverLook, coverSvg } from '@thinkmade/brand/cover';
 import { artworkOf, MAX_ARTWORK_REGENERATIONS } from '@thinkmade/shared';
 
@@ -83,6 +85,7 @@ export function serialiseEpisode(
     hosts: ((fallback ? prev!.hosts : e.hosts) ?? []).map((h) => ({ name: h.name })),
     plannedMinutes: e.plannedMinutes,
     durationSeconds: fallback ? prev!.durationSeconds : e.durationSeconds,
+    playCount: e.playCount,
     outcomes: e.outcomes,
     keyTakeaways: e.keyTakeaways,
     examples: e.examples,
@@ -378,6 +381,16 @@ export function seriesRoutes(ctx: AppContext) {
     const ep = inLanguage(serialiseEpisode(e, details.get(e.id), { transcript: true, owner: s.userId === c.var.session?.user.id }), t, view.originalLanguage);
     // The transcript in the shown language once that version is voiced.
     return c.json({ ...ep, ...(t?.status === 'ready' && t.transcript ? { transcript: t.transcript } : {}), seriesTitle: view.title, isOwner: s.userId === c.var.session?.user.id });
+  });
+
+  // A play: the player calls this once someone has listened for 30 seconds. Counted once per listener per day.
+  r.post('/episodes/:id/play', async (c) => {
+    const [e] = await ctx.db.select({ id: schema.episode.id, seriesId: schema.episode.seriesId, status: schema.episode.status, previousVersion: schema.episode.previousVersion }).from(schema.episode).where(eq(schema.episode.id, c.req.param('id')));
+    if (!e || (e.status !== 'ready' && !e.previousVersion)) return c.json({ error: 'not_found' }, 404);
+    const userId = c.var.session?.user.id ?? null;
+    if (!(await viewableSeries(ctx, e.seriesId, userId))) return c.json({ error: 'not_found' }, 404);
+    const result = await recordPlay(ctx.db, e.id, listenerKey(userId, clientIp(c), c.req.header('user-agent') ?? ''), ctx.now());
+    return c.json(result);
   });
 
   r.get('/episodes/:id/audio', async (c) => {
