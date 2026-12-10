@@ -233,6 +233,12 @@ export async function assembleEpisode(opts: AssembleOptions): Promise<AssembleRe
     `pcm-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2)}.raw`,
   );
   const out = createWriteStream(raw);
+  // A write still pending when the recording stops (cancelled, or a voice failed) must never crash the
+  // process: the error is kept and reported here instead of being emitted with no one listening.
+  let writeError: Error | null = null;
+  out.on('error', (err) => {
+    writeError ??= err;
+  });
   const random = seededRandom(
     hashString(
       opts.turns
@@ -247,8 +253,9 @@ export async function assembleEpisode(opts: AssembleOptions): Promise<AssembleRe
       const s = Math.max(-1, Math.min(1, samples[i]!));
       pcm[i] = s < 0 ? s * 0x8000 : s * 0x7fff;
     }
+    if (writeError) throw writeError;
     if (!out.write(Buffer.from(pcm.buffer, pcm.byteOffset, pcm.byteLength)))
-      await once(out, 'drain');
+      await Promise.race([once(out, 'drain'), once(out, 'close')]);
   };
   const silence = (ms: number) => new Float32Array(Math.round((ms / 1000) * rate * PACE[pacing]));
 
@@ -312,7 +319,8 @@ export async function assembleEpisode(opts: AssembleOptions): Promise<AssembleRe
     // A moment of quiet at the end so the episode doesn't stop abruptly.
     await write(silence(400));
     out.end();
-    await once(out, 'finish');
+    await Promise.race([once(out, 'finish'), once(out, 'close')]);
+    if (writeError) throw writeError;
     opts.signal?.throwIfAborted();
     await master(
       ['-y', '-f', 's16le', '-ar', String(rate), '-ac', '1', '-i', raw],
@@ -330,7 +338,8 @@ export async function assembleEpisode(opts: AssembleOptions): Promise<AssembleRe
       ],
     );
   } finally {
-    out.destroy();
+    // Let the stream close (and any write in flight settle) before its file is removed.
+    if (!out.closed) await new Promise<void>((resolve) => out.destroy().once('close', () => resolve()));
     rmSync(raw, { force: true });
   }
   const { statSync } = await import('node:fs');

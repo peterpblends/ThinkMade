@@ -18,6 +18,31 @@ const padded = (s: Float32Array, before: number, after: number) => {
 };
 
 describe('assembleEpisode', () => {
+  it('stops cleanly when cancelled mid-recording: no stray write error can crash the process', async () => {
+    const crashes: unknown[] = [];
+    const onCrash = (err: unknown) => crashes.push(err);
+    process.on('uncaughtException', onCrash);
+    try {
+      const tone = createToneTts();
+      const line = 'This sentence keeps going for a good while so that there is plenty of audio to write. '.repeat(3);
+      const turns = Array.from({ length: 8 }, (_, i) => ({ voice: i % 2 ? 'am_michael' : 'af_heart', text: line }));
+      for (let i = 0; i < 5; i++) {
+        let calls = 0;
+        const fresh = new AbortController();
+        const run = assembleEpisode({ turns, tts: { ...tone, synthesize: async (t: string, v: string, o?: SpeakOptions) => {
+          const audio = await tone.synthesize(t, v, o);
+          if (++calls === 3) fresh.abort(new Error('cancelled'));
+          return audio;
+        } }, outFile: join(dir, `cancel-${i}.mp3`), workDir: dir, signal: fresh.signal });
+        await expect(run).rejects.toThrow('cancelled');
+      }
+      await new Promise((r) => setTimeout(r, 200));
+      expect(crashes).toEqual([]);
+    } finally {
+      process.off('uncaughtException', onCrash);
+    }
+  }, 60_000);
+
   it('produces a real MP3 of the speech joined by natural pauses', async () => {
     const tts = createToneTts();
     const turns = [
