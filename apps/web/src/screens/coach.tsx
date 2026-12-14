@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
-import { AudioLines, ChevronLeft, Dumbbell, HelpCircle, Mic, Send, Sparkles, Square, Swords, Theater, UserRound, Volume2, VolumeX } from 'lucide-react';
+import { AudioLines, Check, ChevronLeft, Copy, Share2, Dumbbell, HelpCircle, Mic, Send, Sparkles, Square, Swords, Theater, UserRound, Volume2, VolumeX } from 'lucide-react';
 import { api, ApiError, streamApi, transcribeTurn, warmServer } from '../lib/api';
 import { createCoachSpeaker } from '../lib/coach-voice';
 import { useVoiceConversation, type ConversationTurn, type VoiceConversation } from '../lib/conversation';
@@ -10,6 +10,7 @@ import { useVoiceInput, type VoiceInput } from '../lib/voice';
 import { Button, Notice } from '../components/ui';
 import { VisualView } from '../components/visual';
 import { DocumentCard } from '../components/document-card';
+import { copyText, shareText } from '../lib/share';
 import { splitVisuals, withoutVisuals } from '@thinkmade/shared';
 
 interface CoachMessage {
@@ -56,6 +57,59 @@ function CoachReply({ content }: { content: string }) {
         </p>
       )}
     </>
+  );
+}
+
+/** Plain words of a message, without charts or files, for copying and sharing. */
+export function messageText(m: CoachMessage): string {
+  return m.role === 'coach' ? splitVisuals(m.content).text.trim() : m.content.trim();
+}
+
+/** What a shared message looks like: the words, then where they came from. */
+export function sharedMessage(m: CoachMessage, episodeTitle: string, question?: CoachMessage): string {
+  const words = messageText(m);
+  const body = question ? `Me: ${messageText(question)}\n\nCoach: ${words}` : words;
+  return `${body}\n\nFrom coaching on “${episodeTitle}” in ThinkMade`;
+}
+
+const ACTION = 'inline-flex min-h-9 items-center gap-1.5 rounded-full px-2.5 text-[0.85rem] font-semibold text-muted hover:bg-surface-2 hover:text-ink';
+
+/** Copy and share for one message; a coach reply can also be shared with the question it answers. */
+function MessageActions({ m, question, episodeTitle }: { m: CoachMessage; question?: CoachMessage | undefined; episodeTitle: string }) {
+  const [note, setNote] = useState<string | null>(null);
+  const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  useEffect(() => () => clearTimeout(timer.current), []);
+  const show = (n: string | null) => {
+    setNote(n);
+    clearTimeout(timer.current);
+    if (n) timer.current = setTimeout(() => setNote(null), 2500);
+  };
+  const who = m.role === 'user' ? 'question' : 'reply';
+  const share = async (withQuestion: boolean) => {
+    const r = await shareText(sharedMessage(m, episodeTitle, withQuestion ? question : undefined), `Coaching on ${episodeTitle}`);
+    show(r === 'copied' ? 'Copied to share.' : r === 'failed' ? 'Could not share.' : null);
+  };
+  return (
+    <div className={`flex flex-wrap items-center gap-1 ${m.role === 'user' ? 'justify-end self-end' : 'self-start'}`}>
+      <button type="button" className={ACTION} aria-label={`Copy this ${who}`} onClick={async () => show((await copyText(messageText(m))) === 'copied' ? 'Copied.' : 'Could not copy.')}>
+        <Copy aria-hidden size={15} /> Copy
+      </button>
+      <button type="button" className={ACTION} aria-label={`Share this ${who}`} onClick={() => void share(false)}>
+        <Share2 aria-hidden size={15} /> Share
+      </button>
+      {question && (
+        <button type="button" className={ACTION} aria-label="Share this reply with my question" onClick={() => void share(true)}>
+          <Share2 aria-hidden size={15} /> Share with question
+        </button>
+      )}
+      <span role="status" className="inline-flex items-center gap-1 text-[0.85rem] text-muted">
+        {note && (
+          <>
+            {!note.startsWith('Could') && <Check aria-hidden size={14} />} {note}
+          </>
+        )}
+      </span>
+    </div>
   );
 }
 
@@ -192,12 +246,19 @@ export function CoachView({
 
       <div role="log" aria-live="polite" aria-label="Coaching conversation" className="flex flex-col gap-3">
         {messages.length === 0 && <p className="text-muted">Your conversation is private and saved with this episode, so you can come back to it.</p>}
-        {messages.map((m) => (
-          <div key={m.id} className={m.role === 'user' ? 'self-end max-w-[85%] rounded-2xl rounded-br-md bg-accent-strong px-4 py-3 text-on-accent' : 'self-start max-w-[90%] rounded-2xl rounded-bl-md border border-line bg-surface px-4 py-3 shadow-card'}>
-            <span className="sr-only">{m.role === 'user' ? 'You: ' : 'Coach: '}</span>
-            {m.role === 'user' ? <p className="whitespace-pre-line text-[0.98rem] leading-relaxed">{m.content}</p> : <CoachReply content={m.content} />}
-          </div>
-        ))}
+        {messages.map((m, i) => {
+          const before = messages[i - 1];
+          const done = m.id !== 'streaming' && !!messageText(m);
+          return (
+            <div key={m.id} className="flex flex-col gap-1">
+              <div className={m.role === 'user' ? 'self-end max-w-[85%] rounded-2xl rounded-br-md bg-accent-strong px-4 py-3 text-on-accent' : 'self-start max-w-[90%] rounded-2xl rounded-bl-md border border-line bg-surface px-4 py-3 shadow-card'}>
+                <span className="sr-only">{m.role === 'user' ? 'You: ' : 'Coach: '}</span>
+                {m.role === 'user' ? <p className="whitespace-pre-line text-[0.98rem] leading-relaxed">{m.content}</p> : <CoachReply content={m.content} />}
+              </div>
+              {done && <MessageActions m={m} question={m.role === 'coach' && before?.role === 'user' ? before : undefined} episodeTitle={episodeTitle} />}
+            </div>
+          );
+        })}
         {sending && (
           <p role="status" className="self-start text-sm text-muted">
             The coach is thinking…

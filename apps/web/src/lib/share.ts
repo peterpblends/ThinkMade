@@ -38,3 +38,42 @@ export async function publicSlugFor(series: { id: string; title: string; visibil
 }
 
 export const SHARE_NOTE: Record<ShareResult, string | null> = { shared: 'Shared.', copied: 'Link copied.', failed: 'Could not share the link.', cancelled: null };
+
+export type CopyResult = 'copied' | 'failed';
+
+/** Copies plain text, falling back to a hidden text box where the clipboard API is missing or refused. */
+export async function copyText(text: string): Promise<CopyResult> {
+  try {
+    await navigator.clipboard.writeText(text);
+    return 'copied';
+  } catch {
+    try {
+      const box = document.createElement('textarea');
+      box.value = text;
+      box.setAttribute('readonly', '');
+      box.style.position = 'fixed';
+      box.style.opacity = '0';
+      document.body.appendChild(box);
+      box.select();
+      const ok = document.execCommand('copy');
+      box.remove();
+      return ok ? 'copied' : 'failed';
+    } catch {
+      return 'failed';
+    }
+  }
+}
+
+/** Shares text with the system share sheet where there is one, or copies it. */
+export async function shareText(text: string, title: string): Promise<ShareResult> {
+  try {
+    if (navigator.share) {
+      await navigator.share({ title, text });
+      return 'shared';
+    }
+  } catch (err) {
+    if (err instanceof DOMException && err.name === 'AbortError') return 'cancelled';
+    // Some browsers refuse sharing text; copying still works.
+  }
+  return (await copyText(text)) === 'copied' ? 'copied' : 'failed';
+}
