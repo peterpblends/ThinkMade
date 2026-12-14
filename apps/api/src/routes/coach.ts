@@ -5,7 +5,7 @@ import { z } from 'zod';
 import { LlmError, ProviderNotConfiguredError, type ChatMessage } from '@thinkmade/ai';
 import { getActivePrompts, schema } from '@thinkmade/db';
 import type { AppContext } from '../create-context';
-import { languageInfo, languageInstruction, PRACTICE_COACH_INSTRUCTIONS, SPOKEN_COACH_INSTRUCTIONS, VISUAL_COACH_INSTRUCTIONS } from '@thinkmade/shared';
+import { languageInfo, languageInstruction, naturalReply, NATURAL_WRITING_RULE, PRACTICE_COACH_INSTRUCTIONS, SPOKEN_COACH_INSTRUCTIONS, VISUAL_COACH_INSTRUCTIONS } from '@thinkmade/shared';
 import { COACH_INSTRUCTIONS, selectExcerpts } from '../coach/context';
 import { requireFeature } from '../middleware/feature';
 import { rateLimit } from '../middleware/rate-limit';
@@ -121,7 +121,7 @@ export function coachRoutes(ctx: AppContext) {
       };
       const instructions = prompts.get('coach') ?? COACH_INSTRUCTIONS;
       const languageRule = languageInstruction(language);
-      const system = `STAGE: coach\n${instructions}\n\n${PRACTICE_COACH_INSTRUCTIONS}${spoken ? `\n\n${SPOKEN_COACH_INSTRUCTIONS}` : `\n\n${VISUAL_COACH_INSTRUCTIONS}`}${languageRule ? `\n\n${languageRule} Reply in that language unless the listener writes in another.` : ''}\n\nEpisode context (JSON):\n${JSON.stringify(context)}\n\nTranscript excerpts:\n${excerpts.map((x, i) => `[${i + 1}] ${x}`).join('\n\n') || '(none)'}`;
+      const system = `STAGE: coach\n${instructions}\n\n${NATURAL_WRITING_RULE}\n\n${PRACTICE_COACH_INSTRUCTIONS}${spoken ? `\n\n${SPOKEN_COACH_INSTRUCTIONS}` : `\n\n${VISUAL_COACH_INSTRUCTIONS}`}${languageRule ? `\n\n${languageRule} Reply in that language unless the listener writes in another.` : ''}\n\nEpisode context (JSON):\n${JSON.stringify(context)}\n\nTranscript excerpts:\n${excerpts.map((x, i) => `[${i + 1}] ${x}`).join('\n\n') || '(none)'}`;
       const messages: ChatMessage[] = [
         { role: 'system', content: system },
         ...history.map((m) => ({ role: m.role === 'coach' ? ('assistant' as const) : ('user' as const), content: m.content })),
@@ -143,6 +143,7 @@ export function coachRoutes(ctx: AppContext) {
       };
       /** Saves the question and the reply, and returns them as the app shows them. */
       const save = async (replyText: string, tokens: number) => {
+        replyText = naturalReply(replyText);
         if (!session) {
           const [created] = await ctx.db.insert(schema.coachingSession).values({ userId, episodeId: episode.id, title: parsed.data.content.slice(0, 120) }).returning();
           session = created!;

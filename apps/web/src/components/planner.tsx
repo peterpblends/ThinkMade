@@ -3,6 +3,7 @@ import { AudioLines, Check, Send, Square, X } from 'lucide-react';
 import { ApiError, streamApi, transcribeTurn, warmServer } from '../lib/api';
 import { createCoachSpeaker } from '../lib/coach-voice';
 import { useVoiceConversation, type ConversationTurn } from '../lib/conversation';
+import { naturalText } from '@thinkmade/shared';
 
 /** What the planner can change on the Create form. */
 export interface PlannerSettings {
@@ -94,7 +95,7 @@ export function PlannerPanel({
         '/api/planner',
         { messages: history.map(({ role, content: c }) => ({ role, content: c })), current: latest.current.current, ...(opts.spoken ? { spoken: true } : {}) },
         (soFar) => {
-          setStreaming(soFar.trim());
+          setStreaming(naturalText(soFar.trim()));
           opts.onText?.(soFar);
         },
         opts.signal,
@@ -157,7 +158,7 @@ export function PlannerPanel({
         <Bubble role="assistant">{OPENING}</Bubble>
         {messages.map((m, i) => (
           <div key={i} className={`flex flex-col gap-1 ${m.role === 'user' ? 'items-end' : 'items-start'}`}>
-            <Bubble role={m.role}>{m.content}</Bubble>
+            <Bubble role={m.role}>{m.role === 'assistant' ? naturalText(m.content) : m.content}</Bubble>
             {m.changes && m.changes.length > 0 && (
               <p className="flex items-start gap-1 pl-1 text-xs text-muted">
                 <Check aria-hidden size={13} className="mt-0.5 shrink-0 text-sage-ink" />

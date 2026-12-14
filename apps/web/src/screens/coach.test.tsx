@@ -103,4 +103,44 @@ describe('CoachView', () => {
     expect(screen.getByRole('figure', { name: 'The bottleneck' })).toBeInTheDocument();
     vi.unstubAllGlobals();
   });
+
+  it('copies or shares a single question or reply, plain words only', async () => {
+    const user = userEvent.setup();
+    const writeText = vi.spyOn(navigator.clipboard, 'writeText').mockResolvedValue();
+    const share = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, 'share', { value: share, configurable: true });
+    const chart = { type: 'bar', title: 'Cost', data: [{ label: 'A', value: 1 }] };
+    render(
+      <CoachView
+        episodeTitle="Opportunity cost"
+        messages={[
+          { id: '1', role: 'user', content: 'What is it?' },
+          { id: '2', role: 'coach', content: `It is what you give up.\n\`\`\`visual\n${JSON.stringify(chart)}\n\`\`\`` },
+          { id: 'streaming', role: 'coach', content: 'Still typing' },
+        ]}
+        onSend={vi.fn()}
+        onCreatePodcast={vi.fn()}
+        sending={false}
+        voice={idle}
+      />,
+    );
+    // A reply still on its way can't be copied yet.
+    expect(screen.getAllByRole('button', { name: /^copy this/i })).toHaveLength(2);
+
+    await user.click(screen.getByRole('button', { name: 'Copy this reply' }));
+    expect(writeText).toHaveBeenLastCalledWith('It is what you give up.');
+    expect(await screen.findByText('Copied.')).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: 'Copy this question' }));
+    expect(writeText).toHaveBeenLastCalledWith('What is it?');
+
+    await user.click(screen.getByRole('button', { name: 'Share this reply' }));
+    expect(share).toHaveBeenLastCalledWith({ title: 'Coaching on Opportunity cost', text: 'It is what you give up.\n\nFrom coaching on “Opportunity cost” in ThinkMade' });
+
+    await user.click(screen.getByRole('button', { name: 'Share this reply with my question' }));
+    expect(share).toHaveBeenLastCalledWith({ title: 'Coaching on Opportunity cost', text: 'Me: What is it?\n\nCoach: It is what you give up.\n\nFrom coaching on “Opportunity cost” in ThinkMade' });
+
+    delete (navigator as { share?: unknown }).share;
+    writeText.mockRestore();
+  });
 });

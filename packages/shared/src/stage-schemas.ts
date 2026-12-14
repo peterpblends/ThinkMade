@@ -1,5 +1,9 @@
 import { z } from 'zod';
 import { SHOW_APPROACHES, type ShowApproach } from './show.ts';
+import { naturalText } from './natural.ts';
+
+/** Text people read: kept, after its checks, in plain natural writing (no markdown symbols). */
+const readable = <T extends z.ZodType<string>>(schema: T) => schema.transform((x) => naturalText(x));
 
 const slug = z
   .string()
@@ -16,8 +20,8 @@ export const understandingSchema = z.object({
   evidence: z.array(z.string().max(300)).max(12).default([]),
   /** Things inferred but not stated; kept separate so episodes never present them as fact. */
   assumptions: z.array(z.string().max(300)).max(12).default([]),
-  seriesTitle: z.string().min(3).max(120),
-  seriesDescription: z.string().min(10).max(600),
+  seriesTitle: readable(z.string().min(3).max(120)),
+  seriesDescription: readable(z.string().min(10).max(600)),
   /** What the listener asked for about the podcast itself. Missing parts mean they didn't say. */
   preferences: z
     .object({
@@ -101,25 +105,25 @@ export const planSchema = z.object({
     .array(
       z.object({
         number: z.number().int().min(1),
-        title: z.string().min(3).max(120),
-        description: z.string().min(10).max(700),
+        title: readable(z.string().min(3).max(120)),
+        description: readable(z.string().min(10).max(700)),
         primaryModelSlug: slug,
         supportingModelSlugs: z.array(slug).max(4).default([]),
         /** The verified book the episode is built on (its title). */
         book: z.string().max(300).nullish().catch(null),
-        learningObjective: z.string().min(10).max(400),
+        learningObjective: readable(z.string().min(10).max(400)),
         outcomes: z.object({
-          thinking: z.string().min(10).max(500),
-          seeing: z.string().min(10).max(500),
-          doing: z.string().min(10).max(500),
+          thinking: readable(z.string().min(10).max(500)),
+          seeing: readable(z.string().min(10).max(500)),
+          doing: readable(z.string().min(10).max(500)),
         }),
-        keyTakeaways: z.array(z.string().min(5).max(300)).min(2).max(6),
+        keyTakeaways: z.array(readable(z.string().min(5).max(300))).min(2).max(6),
         examples: z
           .array(
             z.object({
-              title: z.string().max(120),
+              title: readable(z.string().max(120)),
               kind: z.enum(['real', 'hypothetical']),
-              summary: z.string().max(500),
+              summary: readable(z.string().max(500)),
             }),
           )
           .min(1)
@@ -256,16 +260,16 @@ export const STAGE_SCHEMAS: Partial<Record<PromptStage, z.ZodType<unknown>>> = {
 
 /** A podcast's text in another language (TRANSLATE_TEXT_TASK). */
 export const translatedTextSchema = z.object({
-  series: z.object({ title: z.string().min(1).max(300), description: z.string().max(2000).default('') }),
+  series: z.object({ title: readable(z.string().min(1).max(300)), description: readable(z.string().max(2000)).default('') }),
   episodes: z.array(
     z.object({
       id: z.string(),
-      title: z.string().min(1).max(300),
-      description: z.string().max(2000).default(''),
-      learningObjective: z.string().max(1000).nullish(),
-      outcomes: z.object({ thinking: z.string(), seeing: z.string(), doing: z.string() }).nullish(),
-      keyTakeaways: z.array(z.string().max(500)).max(20).default([]),
-      examples: z.array(z.object({ title: z.string().max(300), kind: z.string().max(40), summary: z.string().max(1500) })).max(20).default([]),
+      title: readable(z.string().min(1).max(300)),
+      description: readable(z.string().max(2000)).default(''),
+      learningObjective: readable(z.string().max(1000)).nullish(),
+      outcomes: z.object({ thinking: readable(z.string()), seeing: readable(z.string()), doing: readable(z.string()) }).nullish(),
+      keyTakeaways: z.array(readable(z.string().max(500))).max(20).default([]),
+      examples: z.array(z.object({ title: readable(z.string().max(300)), kind: z.string().max(40), summary: readable(z.string().max(1500)) })).max(20).default([]),
     }),
   ),
 });

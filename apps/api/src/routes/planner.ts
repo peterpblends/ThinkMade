@@ -2,7 +2,7 @@ import { Hono } from 'hono';
 import { streamSSE } from 'hono/streaming';
 import { z } from 'zod';
 import { LlmError, ProviderNotConfiguredError, type ChatMessage } from '@thinkmade/ai';
-import { EPISODE_COUNT_CHOICES, LANGUAGES, normaliseModes, PLANNER_INSTRUCTIONS, PODCAST_LENGTH_CHOICES, SPOKEN_COACH_INSTRUCTIONS, speaksLanguage, usableVoices, type AppSettings } from '@thinkmade/shared';
+import { EPISODE_COUNT_CHOICES, LANGUAGES, normaliseModes, PLANNER_INSTRUCTIONS, PODCAST_LENGTH_CHOICES, SPOKEN_COACH_INSTRUCTIONS, speaksLanguage, usableVoices, type AppSettings, naturalText, NATURAL_WRITING_RULE } from '@thinkmade/shared';
 import { schema } from '@thinkmade/db';
 import type { AppContext } from '../create-context';
 import { requireFeature } from '../middleware/feature';
@@ -108,7 +108,7 @@ export function plannerRoutes(ctx: AppContext) {
         return c.json({ error: 'feature_off', feature: 'voiceCoaching', message: 'Talking hands-free is turned off right now. You can still type.' }, 403);
       }
       const allowed = choices(settings);
-      const system = `STAGE: planner\n${PLANNER_INSTRUCTIONS}${parsed.data.spoken ? `\n\n${SPOKEN_COACH_INSTRUCTIONS}` : ''}\n\nchoices (JSON): ${JSON.stringify({ ...allowed, voiceAccents: ['american', 'british', 'latino', 'south-asian', 'east-asian'] })}\n\nThe Create form now (JSON): ${JSON.stringify(parsed.data.current)}`;
+      const system = `STAGE: planner\n${PLANNER_INSTRUCTIONS}\n\n${NATURAL_WRITING_RULE}${parsed.data.spoken ? `\n\n${SPOKEN_COACH_INSTRUCTIONS}` : ''}\n\nchoices (JSON): ${JSON.stringify({ ...allowed, voiceAccents: ['american', 'british', 'latino', 'south-asian', 'east-asian'] })}\n\nThe Create form now (JSON): ${JSON.stringify(parsed.data.current)}`;
       const messages: ChatMessage[] = [{ role: 'system', content: system }, ...parsed.data.messages];
       const options = { temperature: 0.6, maxTokens: 500, maxRateLimitWaitMs: 1500, firstTokenTimeoutMs: parsedSpoken(parsed.data) ? 4000 : 6000 };
       const failure = (err: unknown) => {
@@ -119,7 +119,7 @@ export function plannerRoutes(ctx: AppContext) {
       /** The visible reply: everything before the settings line. */
       const visible = (text: string) => {
         const at = text.lastIndexOf(MARKER);
-        return (at >= 0 ? text.slice(0, at) : text).trim();
+        return naturalText((at >= 0 ? text.slice(0, at) : text).trim());
       };
       const result = async (text: string, tokens: number) => {
         await ctx.db.insert(schema.usageMetric).values({ metric: 'llm_tokens', provider: 'planner', value: tokens, userId: c.var.session!.user.id });

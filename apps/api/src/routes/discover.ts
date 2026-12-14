@@ -2,7 +2,7 @@ import { and, eq, inArray, sql } from 'drizzle-orm';
 import { Hono } from 'hono';
 import { z } from 'zod';
 import { indexSeriesEmbedding, queryRows, schema, vectorLiteral } from '@thinkmade/db';
-import { BRAND } from '@thinkmade/shared';
+import { BRAND, naturalText } from '@thinkmade/shared';
 import type { AppContext } from '../create-context';
 import { requireVerified, type AppVariables } from '../middleware/session';
 import { episodeDetails, serialiseEpisode } from './series';
@@ -121,8 +121,8 @@ export function discoverRoutes(ctx: AppContext) {
     return c.json({
       results: hits.map((h) => ({
         id: h.id,
-        title: h.title,
-        description: h.description,
+        title: naturalText(h.title),
+        description: naturalText(h.description),
         publicSlug: h.public_slug,
         createdAt: h.created_at,
         models: models.get(h.id) ?? [],
@@ -140,7 +140,7 @@ export function discoverRoutes(ctx: AppContext) {
     const hits = await searchPublic(ctx, { q: body.data.topic, excludeUserId: c.var.session!.user.id, minSimilarity: 0.35, limit: 3 });
     const strong = hits.filter((h) => h.similarity >= 0.35 || h.rank >= 0.05);
     const models = await modelsFor(ctx, strong.map((h) => h.id));
-    return c.json({ suggestions: strong.map((h) => ({ id: h.id, title: h.title, description: h.description, publicSlug: h.public_slug, models: models.get(h.id) ?? [], similarity: Number(h.similarity.toFixed(3)) })) });
+    return c.json({ suggestions: strong.map((h) => ({ id: h.id, title: naturalText(h.title), description: naturalText(h.description), publicSlug: h.public_slug, models: models.get(h.id) ?? [], similarity: Number(h.similarity.toFixed(3)) })) });
   });
 
   r.get('/public/:slug', async (c) => {
