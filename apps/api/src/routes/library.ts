@@ -2,7 +2,7 @@ import { and, desc, eq, ilike, inArray, or, sql } from 'drizzle-orm';
 import { Hono } from 'hono';
 import { z } from 'zod';
 import { schema } from '@thinkmade/db';
-import { applyPlaybackEvent, playbackEventSchema, type ListenStatus, type PlaybackRecord } from '@thinkmade/shared';
+import { applyPlaybackEvent, playbackEventSchema, type ListenStatus, type PlaybackRecord, naturalText } from '@thinkmade/shared';
 import type { AppContext } from '../create-context';
 import { requireSession, type AppVariables } from '../middleware/session';
 import { readableSeries, viewableSeries } from './series';
@@ -175,10 +175,10 @@ export function libraryRoutes(ctx: AppContext) {
     const episodes = rows.map((e) => ({
       id: e.id,
       seriesId: e.seriesId,
-      seriesTitle: e.seriesTitle,
+      seriesTitle: naturalText(e.seriesTitle),
       number: e.number,
-      title: e.title,
-      description: e.description,
+      title: naturalText(e.title),
+      description: naturalText(e.description),
       durationSeconds: e.durationSeconds,
       playCount: e.playCount,
       positionMs: e.positionMs ?? 0,

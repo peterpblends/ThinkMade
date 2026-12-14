@@ -1,7 +1,7 @@
 import { and, asc, eq, inArray } from 'drizzle-orm';
 import { completeJson, type ChatMessage } from '@thinkmade/ai';
 import { schema } from '@thinkmade/db';
-import { input, languageInfo, languageLabel, speaksLanguage, stageSystem, TRANSLATE_TEXT_TASK, translatedTextSchema, usableVoices, type GenerationOptions, type TranslatedText } from '@thinkmade/shared';
+import { input, languageInfo, languageLabel, speaksLanguage, stageSystem, TRANSLATE_TEXT_TASK, translatedTextSchema, usableVoices, type GenerationOptions, type TranslatedText, naturalText } from '@thinkmade/shared';
 import type { AppContext } from '../create-context';
 
 type Series = typeof schema.podcastSeries.$inferSelect;
@@ -31,9 +31,21 @@ export async function languageView(ctx: AppContext, s: Series, episodeIds: strin
     language,
     originalLanguage: s.originalLanguage,
     languages: [s.originalLanguage, ...versions.map((v) => v.language).filter((l) => l !== s.originalLanguage)],
-    title: text?.title ?? s.title,
-    description: text?.description ?? s.description,
+    title: naturalText(text?.title ?? s.title),
+    description: naturalText(text?.description ?? s.description),
     episodes: new Map(episodes.map((e) => [e.episodeId, e])),
+  };
+}
+
+/** An episode's words as people read them: plain, natural writing, without stray markdown symbols. */
+export function readableText<T extends { title: string; description: string; learningObjective: string | null; outcomes: { thinking: string; seeing: string; doing: string } | null; keyTakeaways: string[]; examples: Array<Record<string, unknown>> }>(e: T) {
+  return {
+    title: naturalText(e.title),
+    description: naturalText(e.description),
+    learningObjective: e.learningObjective && naturalText(e.learningObjective),
+    outcomes: e.outcomes && { thinking: naturalText(e.outcomes.thinking), seeing: naturalText(e.outcomes.seeing), doing: naturalText(e.outcomes.doing) },
+    keyTakeaways: e.keyTakeaways.map(naturalText),
+    examples: e.examples.map((x) => ({ ...x, ...(typeof x.title === 'string' ? { title: naturalText(x.title) } : {}), ...(typeof x.summary === 'string' ? { summary: naturalText(x.summary) } : {}) })),
   };
 }
 
@@ -46,12 +58,7 @@ export function inLanguage<T extends { id: string; title: string; description: s
   const voiced = t.status === 'ready' && !!t.audioKey;
   return {
     ...ep,
-    title: t.title,
-    description: t.description,
-    learningObjective: t.learningObjective,
-    outcomes: t.outcomes,
-    keyTakeaways: t.keyTakeaways,
-    examples: t.examples,
+    ...readableText(t),
     ...(t.durationSeconds && voiced ? { durationSeconds: t.durationSeconds } : {}),
     ...(t.hosts?.length && voiced ? { hosts: t.hosts.map((h) => ({ name: h.name })) } : {}),
     audioUrl: voiced ? `/api/episodes/${ep.id}/audio?lang=${encodeURIComponent(t.language)}` : ep.audioUrl,

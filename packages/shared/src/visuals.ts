@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { naturalText } from './natural.ts';
 
 /**
  * Visuals the coach can draw in a reply to teach better than words alone: charts (bar, line, pie) and
@@ -148,7 +149,21 @@ export function splitVisuals(content: string): { text: string; visuals: Visual[]
   const open = rest.search(/```(visual|document)/);
   const drawing = open >= 0;
   if (drawing) rest = rest.slice(0, open);
-  return { text: rest.replace(/\n{3,}/g, '\n\n').trim(), visuals, documents, drawing };
+  // The words read as a person wrote them: no markdown symbols.
+  return { text: naturalText(rest.replace(/\n{3,}/g, '\n\n').trim()), visuals, documents, drawing };
+}
+
+/**
+ * A coach reply as it is kept: its words in plain, natural writing, with any chart or file blocks unchanged.
+ * Keeping the history clean also stops the model copying its own earlier formatting.
+ */
+export function naturalReply(content: string): string {
+  return content
+    .split(/(```(?:visual|document)[\s\S]*?```)/)
+    .map((part, i) => (i % 2 ? part : naturalText(part)))
+    .join('\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
 }
 
 /** The words of a reply without its visuals, for reading aloud. */

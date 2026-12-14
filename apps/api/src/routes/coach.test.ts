@@ -46,6 +46,23 @@ describe('Coach Me', () => {
     expect(seen.at(-1)).toEqual({ role: 'user', content: 'How do I spot this at work?' });
   });
 
+  it('replies in natural writing: no markdown symbols, with any chart kept intact', async () => {
+    const { app, headers, ep } = await withEpisode();
+    let system = '';
+    const chart = '```visual\n{"type":"flow","title":"Steps","steps":[{"title":"Name it"},{"title":"Weigh it"}]}\n```';
+    setFakeResponder((m) => {
+      if (textOf(m[0]!.content).startsWith('STAGE: coach')) {
+        system = textOf(m[0]!.content);
+        return `## The short answer\n\nThe **real** cost is what you give up — the *next best* option.\n\n- Name the alternative\n- Weigh it honestly\n\n${chart}`;
+      }
+      return fakeResponder(m);
+    });
+    const res = await app.request(`/api/coach/${ep.id}/messages`, { method: 'POST', headers, body: JSON.stringify({ content: 'What does it cost me?' }) });
+    const { reply } = (await res.json()) as { reply: { content: string } };
+    expect(reply.content).toBe(`The short answer\n\nThe real cost is what you give up, the next best option.\n\nName the alternative\nWeigh it honestly\n${chart}`);
+    expect(system).toMatch(/No markdown at all/);
+  });
+
   it('streams the reply as it is written, then saves it, and knows how to run practice exercises', async () => {
     const { app, headers, cookie, ep } = await withEpisode();
     let system = '';

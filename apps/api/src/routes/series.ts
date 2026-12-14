@@ -6,7 +6,7 @@ import type { AppContext } from '../create-context';
 import { z } from 'zod';
 import { FollowUpError, startFollowUp, type FollowUp } from '../generation/follow-up';
 import { adminAccess, requireSession, requireVerified, type AppVariables } from '../middleware/session';
-import { inLanguage, languageView, LanguageSwitchError, switchLanguage } from '../generation/translation';
+import { inLanguage, languageView, LanguageSwitchError, readableText, switchLanguage } from '../generation/translation';
 import { dailyLimitMessage } from './generation';
 import { RegenerateError, regenerateSeries } from '../generation/regenerate';
 import { revertEpisode, RevertError } from '../generation/episode-versions';
@@ -15,7 +15,7 @@ import { feedbackRequired, feedbackRequiredBody } from '../feedback';
 import { listenerKey, recordPlay } from '../plays';
 import { clientIp } from '../middleware/rate-limit';
 import { coverLook, coverSvg } from '@thinkmade/brand/cover';
-import { artworkOf, MAX_ARTWORK_REGENERATIONS } from '@thinkmade/shared';
+import { artworkOf, MAX_ARTWORK_REGENERATIONS, naturalText } from '@thinkmade/shared';
 
 /** Owner, or anyone when the series is public. Returns null otherwise so callers answer 404. */
 export async function readableSeries(db: Db, seriesId: string, userId: string | null) {
@@ -77,18 +77,13 @@ export function serialiseEpisode(
     id: e.id,
     seriesId: e.seriesId,
     number: e.number,
-    title: e.title,
-    description: e.description,
     status: e.status,
-    learningObjective: e.learningObjective,
     speakerFormat: e.speakerFormat,
     hosts: ((fallback ? prev!.hosts : e.hosts) ?? []).map((h) => ({ name: h.name })),
     plannedMinutes: e.plannedMinutes,
     durationSeconds: fallback ? prev!.durationSeconds : e.durationSeconds,
     playCount: e.playCount,
-    outcomes: e.outcomes,
-    keyTakeaways: e.keyTakeaways,
-    examples: e.examples,
+    ...readableText(e),
     primaryModel: primary && { slug: primary.slug, name: primary.name, summary: primary.summary },
     supportingModels: (details?.models ?? []).filter((m) => m.role !== 'primary').map((m) => ({ slug: m.slug, name: m.name })),
     sources: (details?.sources ?? []).map((s) => ({ title: s.title, url: s.url, kind: s.kind, verifiedVia: s.verifiedVia })),
@@ -150,7 +145,7 @@ export function seriesRoutes(ctx: AppContext) {
         ),
       )
       .orderBy(desc(schema.podcastSeries.createdAt));
-    return c.json({ series: rows });
+    return c.json({ series: rows.map((r) => ({ ...r, title: naturalText(r.title), description: naturalText(r.description) })) });
   });
 
   // Show artwork: a square cover with the show's title. The app adds ?v=<title hash>&a=<artwork version>, so a

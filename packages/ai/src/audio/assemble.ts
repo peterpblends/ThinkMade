@@ -1,5 +1,4 @@
 import { createWriteStream, rmSync } from 'node:fs';
-import { once } from 'node:events';
 import { createHash } from 'node:crypto';
 import { join } from 'node:path';
 import { toSpeechText } from '../text/speech-text';
@@ -247,6 +246,18 @@ export async function assembleEpisode(opts: AssembleOptions): Promise<AssembleRe
         .slice(0, 2000),
     ),
   );
+  /** Waits for the stream to drain or finish, or to close early; leaves no listener behind either way. */
+  const settled = (event: 'drain' | 'finish') =>
+    new Promise<void>((resolve) => {
+      if (out.closed) return resolve();
+      const done = () => {
+        out.off(event, done);
+        out.off('close', done);
+        resolve();
+      };
+      out.once(event, done);
+      out.once('close', done);
+    });
   const write = async (samples: Float32Array) => {
     const pcm = new Int16Array(samples.length);
     for (let i = 0; i < samples.length; i++) {
@@ -255,7 +266,7 @@ export async function assembleEpisode(opts: AssembleOptions): Promise<AssembleRe
     }
     if (writeError) throw writeError;
     if (!out.write(Buffer.from(pcm.buffer, pcm.byteOffset, pcm.byteLength)))
-      await Promise.race([once(out, 'drain'), once(out, 'close')]);
+      await settled('drain');
   };
   const silence = (ms: number) => new Float32Array(Math.round((ms / 1000) * rate * PACE[pacing]));
 
@@ -319,7 +330,7 @@ export async function assembleEpisode(opts: AssembleOptions): Promise<AssembleRe
     // A moment of quiet at the end so the episode doesn't stop abruptly.
     await write(silence(400));
     out.end();
-    await Promise.race([once(out, 'finish'), once(out, 'close')]);
+    await settled('finish');
     if (writeError) throw writeError;
     opts.signal?.throwIfAborted();
     await master(
