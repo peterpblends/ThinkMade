@@ -23,6 +23,7 @@ import { uploadRoutes } from './routes/uploads';
 import { libraryRoutes } from './routes/library';
 import { coachRoutes } from './routes/coach';
 import { plannerRoutes } from './routes/planner';
+import { notificationRoutes } from './routes/notifications';
 import { discoverRoutes, sharePageRoutes } from './routes/discover';
 import { isDatabaseUnavailable, unavailableResponse } from './unavailable';
 
@@ -75,6 +76,7 @@ export function createApp(ctx: AppContext) {
   api.route('/', coachRoutes(ctx));
   api.route('/', coachImageRoutes(ctx));
   api.route('/', plannerRoutes(ctx));
+  api.route('/', notificationRoutes(ctx));
   api.route('/', discoverRoutes(ctx));
   if (ctx.env.NODE_ENV === 'test') api.route('/_test', testOnlyRoutes(ctx));
   api.route('/admin', adminRoutes(ctx));

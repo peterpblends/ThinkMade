@@ -1,6 +1,7 @@
 import { TermsGate } from './terms-gate';
 import { FeedbackGate } from './feedback-gate';
-import { Navigate, Outlet, useLocation } from 'react-router';
+import { useEffect } from 'react';
+import { Navigate, Outlet, useLocation, useNavigate } from 'react-router';
 import { useSession } from '../lib/auth-client';
 import { BottomNav } from './bottom-nav';
 import { TopBar } from './top-bar';
@@ -9,7 +10,25 @@ import { MiniPlayer } from '../player/mini-player';
 import { useOptionalPlayer } from '../player/player-context';
 import { useOnline } from '../offline/hooks';
 
+/** A tapped "ready" notification while the app is open: go to the podcast without reloading. */
+function useOpenFromNotifications() {
+  const navigate = useNavigate();
+  useEffect(() => {
+    const sw = typeof navigator !== 'undefined' ? navigator.serviceWorker : undefined;
+    if (!sw) return;
+    const onMessage = (e: MessageEvent) => {
+      const data = e.data as { type?: string; url?: string } | null;
+      if (data?.type !== 'thinkmade:open' || typeof data.url !== 'string') return;
+      const url = new URL(data.url, window.location.origin);
+      if (url.origin === window.location.origin) void navigate(url.pathname + url.search + url.hash);
+    };
+    sw.addEventListener('message', onMessage);
+    return () => sw.removeEventListener('message', onMessage);
+  }, [navigate]);
+}
+
 export function AppShell() {
+  useOpenFromNotifications();
   const location = useLocation();
   const player = useOptionalPlayer();
   const showMini = !!player?.current && location.pathname !== '/player';

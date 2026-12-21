@@ -56,6 +56,8 @@ export default defineConfig({
         navigateFallback: '/index.html',
         navigateFallbackDenylist: [/^\/api\//, /^\/speech\//],
         cleanupOutdatedCaches: true,
+        // Ready notifications (Web Push): shows them and opens the podcast when one is tapped.
+        importScripts: ['/push-sw.js'],
       },
     }),
   ],

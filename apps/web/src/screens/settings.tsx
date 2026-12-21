@@ -7,6 +7,7 @@ import { getTheme, setTheme, type ThemeChoice } from '../lib/theme';
 import { Button, Card, Field, Notice, PageHeader } from '../components/ui';
 import { canRecogniseOnDevice, onDeviceSpeech, onDeviceSpeechEnabled, setOnDeviceSpeechEnabled, type OnDeviceStatus } from '../lib/on-device-speech';
 import { StorageSection } from './storage-section';
+import { NotificationsSettings } from '../components/ready-notifications';
 
 function Section({ title, children }: { title: string; children: ReactNode }) {
   return (
@@ -322,6 +323,9 @@ export function SettingsScreen() {
       <PageHeader title="Settings" />
       <ProfileSection />
       <AppearanceSection />
+      <Section title="Notifications">
+        <NotificationsSettings />
+      </Section>
       <PasskeySection />
       <TwoFactorSection />
       <VoiceSection />
