@@ -20,7 +20,7 @@ import {
 import { defaultStageModel, getActiveAppSettings, getStageModel, indexSeriesEmbedding, seriesNeedingIndex, schema, seedModelConfig, type Db } from '@thinkmade/db';
 import type { WorkerDeps } from './deps';
 import { runJob } from './pipeline';
-import { createListenerNotifier } from './notify';
+import { createListenerNotifier } from '@thinkmade/notify';
 import { claimNextJob } from './queue';
 import { cleanupExpiredUploads } from './media';
 import { fakeResponder, fakeVerifyBook } from './testing/fake-responder';
@@ -30,7 +30,7 @@ export { recoverBudgetStops, releaseVoiceWaits } from './recover';
 export { cleanupExpiredUploads } from './media';
 export { ensureVoiceSamples } from './voice-samples';
 export { claimNextJob } from './queue';
-export { createListenerNotifier, pushKeys, type ListenerNotice, type PushSend } from './notify';
+export { createListenerNotifier, pushKeys, type ListenerNotice, type PushSend } from '@thinkmade/notify';
 export type { WorkerDeps } from './deps';
 export { fakeResponder, fakeVerifyBook, setFakeValidation } from './testing/fake-responder';
 

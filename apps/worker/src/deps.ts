@@ -1,6 +1,6 @@
 import type { BookClaim, BookVerification, Embedder, LlmClient, ObjectStorage, SttEngine, TtsEngine } from '@thinkmade/ai';
 import type { Db, ModelStage } from '@thinkmade/db';
-import type { ListenerNotice } from './notify';
+import type { ListenerNotice } from '@thinkmade/notify';
 
 export interface WorkerDeps {
   db: Db;
