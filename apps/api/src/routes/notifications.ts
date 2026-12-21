@@ -2,7 +2,7 @@ import { and, count, eq } from 'drizzle-orm';
 import { Hono } from 'hono';
 import { z } from 'zod';
 import { schema } from '@thinkmade/db';
-import { isPushEndpoint, pushKeys, pushToDevice, type PushSend } from '@thinkmade/worker/notify';
+import { isPushEndpoint, pushKeys, pushToDevice, type PushSend } from '@thinkmade/notify';
 import type { AppContext } from '../create-context';
 import { requireSession, type AppVariables } from '../middleware/session';
 

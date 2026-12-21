@@ -19,6 +19,7 @@
     "@thinkmade/ai": "*",
     "@thinkmade/brand": "*",
     "@thinkmade/db": "*",
+    "@thinkmade/notify": "*",
     "@thinkmade/shared": "*",
     "@thinkmade/worker": "*",
     "better-auth": "^1.7.12",

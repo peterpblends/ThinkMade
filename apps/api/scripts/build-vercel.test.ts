@@ -76,6 +76,11 @@ describe('staticExternalImports', () => {
     ].join('\n');
     expect(staticExternalImports(bundle)).toEqual(['@electric-sql/pglite']);
   });
+
+  it('flags subpaths of left-out packages, which esbuild leaves out too', () => {
+    const bundle = ['import { pushKeys } from "@thinkmade/worker/notify";', 'import "sharp/lib";', 'import { x } from "@thinkmade/workers";'].join('\n');
+    expect(staticExternalImports(bundle)).toEqual(['@thinkmade/worker/notify', 'sharp/lib']);
+  });
 });
 
 describe('migrateForProduction', () => {

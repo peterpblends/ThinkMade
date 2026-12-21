@@ -95,11 +95,18 @@ export const API_EXTERNALS = [
   '@thinkmade/worker', 'kokoro-js', 'phonon-tts', 'phonon-tts/raw', '@huggingface/transformers', 'onnxruntime-node', 'onnxruntime-web', 'sharp', 'ffmpeg-static',
 ] as const;
 
-/** Static imports of left-out packages: these would crash the function as it loads. */
+/**
+ * Static imports of left-out packages: these would crash the function as it loads. esbuild leaves out a
+ * package's subpaths too (e.g. "@thinkmade/worker/notify"), so those count.
+ */
 export function staticExternalImports(bundle: string): string[] {
   const found = new Set<string>();
+  const leftOut = (spec: string) => (API_EXTERNALS as readonly string[]).some((ext) => spec === ext || spec.startsWith(`${ext}/`));
   for (const m of bundle.matchAll(/^import\s[^;]*?from\s+["']([^"']+)["']/gm)) {
-    if ((API_EXTERNALS as readonly string[]).includes(m[1]!)) found.add(m[1]!);
+    if (leftOut(m[1]!)) found.add(m[1]!);
+  }
+  for (const m of bundle.matchAll(/^import\s+["']([^"']+)["']/gm)) {
+    if (leftOut(m[1]!)) found.add(m[1]!);
   }
   return [...found];
 }
