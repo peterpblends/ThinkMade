@@ -20,6 +20,7 @@ import {
 import { defaultStageModel, getActiveAppSettings, getStageModel, indexSeriesEmbedding, seriesNeedingIndex, schema, seedModelConfig, type Db } from '@thinkmade/db';
 import type { WorkerDeps } from './deps';
 import { runJob } from './pipeline';
+import { createListenerNotifier } from './notify';
 import { claimNextJob } from './queue';
 import { cleanupExpiredUploads } from './media';
 import { fakeResponder, fakeVerifyBook } from './testing/fake-responder';
@@ -29,6 +30,7 @@ export { recoverBudgetStops, releaseVoiceWaits } from './recover';
 export { cleanupExpiredUploads } from './media';
 export { ensureVoiceSamples } from './voice-samples';
 export { claimNextJob } from './queue';
+export { createListenerNotifier, pushKeys, type ListenerNotice, type PushSend } from './notify';
 export type { WorkerDeps } from './deps';
 export { fakeResponder, fakeVerifyBook, setFakeValidation } from './testing/fake-responder';
 
@@ -82,6 +84,7 @@ export async function createWorkerDeps(db: Db, env: Env = process.env, overrides
         .catch(() => {});
       return r.ok;
     },
+    ...(env.NODE_ENV === 'test' ? {} : { notifyListener: createListenerNotifier(db, { env, log: (message, extra) => console.info(`[worker] ${message}`, extra ?? '') }) }),
     storage: createStorage(env),
     verifyBook: env.BOOK_VERIFIER === 'fake' || (fake && env.BOOK_VERIFIER !== 'live') ? fakeVerifyBook : (claim) => verifyBook(claim),
     ...(env.BOOK_VERIFIER === 'fake' || (fake && env.BOOK_VERIFIER !== 'live') ? {} : { describeBook: (book) => describeBook(book) }),

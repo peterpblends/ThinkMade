@@ -14,7 +14,7 @@ import {
   type ChatMessage,
 } from '@thinkmade/ai';
 import { getActivePrompts, indexSeriesEmbedding, queryRows, schema, settleCancelledSeries, type Db, type ModelStage } from '@thinkmade/db';
-import { APPROACHES, BRAND, fallbackVoices, genderOfName, normaliseModes, spokenStyle, isGeminiVoice, castHosts, chooseApproach, chooseHosts, chooseShowFormat, distinctCast, DEFAULT_APP_SETTINGS, DEFAULT_PRODUCTION, episodeShowFormat, HOST_IDS, languageInfo, languageInstruction, speaksLanguage, verifyCast, voiceInfo, type GenerationOptions, type GenerationStage, type Host, type ListenerPreferences, type ShowApproach, type ShowFormat } from '@thinkmade/shared';
+import { APPROACHES, BRAND, fallbackVoices, genderOfName, normaliseModes, spokenStyle, isGeminiVoice, castHosts, chooseApproach, chooseHosts, chooseShowFormat, distinctCast, DEFAULT_APP_SETTINGS, DEFAULT_PRODUCTION, episodeShowFormat, HOST_IDS, languageInfo, languageInstruction, naturalText, speaksLanguage, verifyCast, voiceInfo, type GenerationOptions, type GenerationStage, type Host, type ListenerPreferences, type ShowApproach, type ShowFormat } from '@thinkmade/shared';
 import { JobCancelledError, LostLeaseError, PermanentJobError, type WorkerDeps } from './deps';
 import { storageTakeCache } from './take-cache';
 import { harmoniseSeriesVoices } from './harmonise';
@@ -75,6 +75,8 @@ interface ScriptState {
 }
 
 export interface JobState {
+  /** Episodes this job made, and whether the listener was told the first one is ready (per job: copied state belongs to another). */
+  readyNotices?: { job: string; made: number[]; first?: boolean };
   media?: { analyses: MediaAnalysis[]; notes: string[] };
   understanding?: Understanding;
   models?: ModelSelection['models'];
@@ -986,6 +988,26 @@ export async function runJob(job: ClaimedJob, deps: WorkerDeps): Promise<'succee
       }
       const result = await writeAndVoiceEpisode(planned, row.id, row.speakerFormat as EpisodeFormat, (row.hosts ?? []) as Host[]);
       if (result === 'needs_review') held++;
+      if (result === 'ready') {
+        const notices = noticesForJob();
+        notices.made.push(planned.number);
+        // The first episode is worth hearing about while the rest are still being made.
+        const later = state.plan.episodes.filter((p) => {
+          if (p.number <= planned.number) return false;
+          const r = episodes.find((e) => e.number === p.number)!;
+          return r.status !== 'ready' && r.status !== 'needs_review' && !isRejected(r);
+        });
+        if (!notices.first && later.length > 0) {
+          notices.first = true;
+          await saveState(db, job.id, state);
+          const title = await seriesTitle();
+          await tell({
+            title: `Episode ${planned.number} is ready`,
+            body: `“${title}”: ${naturalText(planned.title)}. ${later.length === 1 ? `Episode ${later[0]!.number} is` : 'The rest are'} on the way.`,
+            url: `/series/${seriesId}#${row.id}`,
+          });
+        }
+      }
     }
     // Every episode of a podcast in the same voices: episodes recorded in Gemini's voices before its allowance
     // ran out are recorded again with the podcast's stand-ins.
@@ -1400,6 +1422,7 @@ export async function runJob(job: ClaimedJob, deps: WorkerDeps): Promise<'succee
       .update(schema.generationJob)
       .set({ status: 'succeeded', currentStage: 'publish', finishedAt: new Date(), lockedBy: null, lockedUntil: null, error: null, state: state as Record<string, unknown> })
       .where(and(eq(schema.generationJob.id, job.id), eq(schema.generationJob.lockedBy, deps.workerId)));
+    await tellReady();
     return 'succeeded';
   } catch (err) {
     if (err instanceof LostLeaseError || stop.signal.aborted) {
@@ -1493,7 +1516,58 @@ export async function runJob(job: ClaimedJob, deps: WorkerDeps): Promise<'succee
       .update(schema.generationJob)
       .set({ status: final, error, finishedAt: new Date(), lockedBy: null, lockedUntil: null })
       .where(and(eq(schema.generationJob.id, job.id), eq(schema.generationJob.lockedBy, deps.workerId)));
+    if (seriesId && final !== 'cancelled') {
+      const title = await seriesTitle();
+      if (final === 'partial') {
+        const counts = await episodeCounts();
+        await tell({ title: 'Part of your podcast is ready', body: `${counts.ready} of ${counts.total} episodes of “${title}” are ready to listen. The others could not be finished.`, url: `/series/${seriesId}` });
+      } else {
+        await tell({ title: "Your podcast couldn't be finished", body: `We couldn't finish “${title}”. Open ThinkMade to try again.`, url: `/generations/${job.id}` });
+      }
+    }
     return final;
+  }
+
+  function noticesForJob() {
+    if (state.readyNotices?.job !== job.id) state.readyNotices = { job: job.id, made: [] };
+    return state.readyNotices;
+  }
+
+  async function seriesTitle(): Promise<string> {
+    const [row] = seriesId ? await db.select({ title: schema.podcastSeries.title }).from(schema.podcastSeries).where(eq(schema.podcastSeries.id, seriesId)) : [];
+    return naturalText(row?.title || state.understanding?.seriesTitle || 'Your podcast');
+  }
+
+  async function episodeCounts() {
+    const rows = await db.select({ status: schema.episode.status }).from(schema.episode).where(eq(schema.episode.seriesId, seriesId!));
+    return { ready: rows.filter((r) => r.status === 'ready').length, total: rows.filter((r) => r.status !== 'rejected').length };
+  }
+
+  /** Tells the listener, on their devices and by email if they asked. A notice that can't be sent never fails the job. */
+  async function tell(n: { title: string; body: string; url: string }) {
+    if (!deps.notifyListener || !job.user_id || !seriesId) return;
+    try {
+      await deps.notifyListener({ userId: job.user_id, tag: `podcast-${seriesId}`, ...n });
+    } catch (err) {
+      log('listener notice failed', { jobId: job.id, message: err instanceof Error ? err.message : String(err) });
+    }
+  }
+
+  /** The podcast finished: the whole thing, or the one episode this job made again or added. */
+  async function tellReady() {
+    const made = state.readyNotices?.job === job.id ? state.readyNotices.made : [];
+    if (!seriesId || made.length === 0) return;
+    const title = await seriesTitle();
+    const counts = await episodeCounts();
+    if (made.length === 1 && counts.ready > 1) {
+      const [ep] = await db
+        .select({ id: schema.episode.id, title: schema.episode.title })
+        .from(schema.episode)
+        .where(and(eq(schema.episode.seriesId, seriesId), eq(schema.episode.number, made[0]!)));
+      await tell({ title: `Episode ${made[0]} is ready`, body: `“${naturalText(ep?.title ?? '')}” in “${title}” is ready to listen.`, url: `/series/${seriesId}${ep ? `#${ep.id}` : ''}` });
+      return;
+    }
+    await tell({ title: 'Your podcast is ready', body: counts.ready > 1 ? `All ${counts.ready} episodes of “${title}” are ready to listen.` : `“${title}” is ready to listen.`, url: `/series/${seriesId}` });
   }
 }
 

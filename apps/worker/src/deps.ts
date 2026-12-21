@@ -1,5 +1,6 @@
 import type { BookClaim, BookVerification, Embedder, LlmClient, ObjectStorage, SttEngine, TtsEngine } from '@thinkmade/ai';
 import type { Db, ModelStage } from '@thinkmade/db';
+import type { ListenerNotice } from './notify';
 
 export interface WorkerDeps {
   db: Db;
@@ -12,6 +13,8 @@ export interface WorkerDeps {
   embedder?: Embedder;
   /** Emails administrators; resolves true only if a message was actually sent. */
   notifyAdmins?: (subject: string, text: string) => Promise<boolean>;
+  /** Tells a listener their podcast is ready (their devices, and email if they asked). Never throws. */
+  notifyListener?: (notice: ListenerNotice) => Promise<unknown>;
   storage: ObjectStorage;
   verifyBook: (claim: BookClaim) => Promise<BookVerification>;
   /** What a verified book is about (catalogue descriptions, Wikipedia); empty when unknown. */

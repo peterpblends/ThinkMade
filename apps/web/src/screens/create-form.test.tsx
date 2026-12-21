@@ -369,6 +369,23 @@ describe('planning a podcast by conversation', () => {
     );
   });
 
+  it('sends a planner reply with the Send button without creating the podcast', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => new Response(JSON.stringify({ reply: 'Who is it for?', settings: {} }), { status: 200, headers: { 'content-type': 'application/json' } })),
+    );
+    const onCreate = vi.fn();
+    render(<CreateForm defaults={defaults} onCreate={onCreate} />);
+    await userEvent.type(screen.getByRole('textbox', { name: /your topic/i }), 'Better meetings');
+    await userEvent.click(screen.getByRole('button', { name: /plan it with me/i }));
+    await screen.findByText('Who is it for?');
+    await userEvent.type(screen.getByRole('textbox', { name: 'Your answer' }), 'My team');
+    await userEvent.click(screen.getByRole('button', { name: 'Send' }));
+    expect(await screen.findAllByText('Who is it for?')).toHaveLength(2);
+    expect(onCreate).not.toHaveBeenCalled();
+    vi.unstubAllGlobals();
+  });
+
   it('is hidden while switched off', () => {
     render(<CreateForm defaults={defaults} onCreate={vi.fn()} features={{ planner: false }} />);
     expect(screen.queryByRole('button', { name: /plan it with me/i })).toBeNull();

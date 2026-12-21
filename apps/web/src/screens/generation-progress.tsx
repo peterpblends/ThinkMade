@@ -3,6 +3,7 @@ import { Check, CircleDashed, LoaderCircle, TriangleAlert } from 'lucide-react';
 import { Link, useParams } from 'react-router';
 import { api, ApiError, unreachableMessage } from '../lib/api';
 import { Button, Notice, PageHeader } from '../components/ui';
+import { NotifyWhenReady } from '../components/ready-notifications';
 
 export interface GenerationStatus {
   id: string;
@@ -27,12 +28,15 @@ export function ProgressView({
   cancelling = false,
   onRetry,
   retrying = false,
+  notify = false,
 }: {
   data: GenerationStatus;
   onCancel: () => void;
   cancelling?: boolean;
   onRetry?: () => void;
   retrying?: boolean;
+  /** Offer to tell the listener when it's ready (needs a signed-in listener and the network). */
+  notify?: boolean;
 }) {
   const done = TERMINAL.has(data.status);
   return (
@@ -105,6 +109,7 @@ export function ProgressView({
 
       {!done && (
         <>
+          {notify && <NotifyWhenReady />}
           <p className="text-[0.95rem] text-muted">You can leave this page. We'll keep working, and your podcasts will appear in My Library.</p>
           <Button variant="ghost" onClick={onCancel} busy={cancelling}>
             Cancel
@@ -134,7 +139,7 @@ export function GenerationProgressScreen() {
     <div>
       <PageHeader title={q.data?.label ?? 'Building your podcasts'} />
       {q.data ? (
-        <ProgressView data={q.data} onCancel={() => cancel.mutate()} cancelling={cancel.isPending} onRetry={() => retry.mutate()} retrying={retry.isPending} />
+        <ProgressView notify data={q.data} onCancel={() => cancel.mutate()} cancelling={cancel.isPending} onRetry={() => retry.mutate()} retrying={retry.isPending} />
       ) : q.isError ? (
         <Notice tone="error" role="alert">
           {q.error instanceof ApiError && q.error.status === 404 ? "We couldn't find that request." : unreachableMessage(q.error)}
