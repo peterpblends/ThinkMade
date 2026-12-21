@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { AudioLines, Check, Send, Square, X } from 'lucide-react';
 import { ApiError, streamApi, transcribeTurn, warmServer } from '../lib/api';
 import { createCoachSpeaker } from '../lib/coach-voice';
@@ -137,8 +137,8 @@ export function PlannerPanel({
     endRef.current?.scrollIntoView?.({ block: 'nearest' });
   }, [messages, streaming]);
 
-  const submit = (e: FormEvent) => {
-    e.preventDefault();
+  // Not a <form>: the planner sits inside the Create form, and a nested form's submit would also create the podcast.
+  const send = () => {
     const q = text.trim();
     if (!q || busy) return;
     setText('');
@@ -185,7 +185,7 @@ export function PlannerPanel({
           </button>
         </div>
       ) : (
-        <form onSubmit={submit} className="flex items-end gap-2 rounded-xl border border-line bg-surface-2 p-1.5">
+        <div role="group" aria-label="Reply to the planner" className="flex items-end gap-2 rounded-xl border border-line bg-surface-2 p-1.5">
           <label htmlFor="planner-input" className="sr-only">
             Your answer
           </label>
@@ -196,7 +196,10 @@ export function PlannerPanel({
             maxLength={2000}
             onChange={(e) => setText(e.target.value)}
             onKeyDown={(e) => {
-              if (e.key === 'Enter' && !e.shiftKey) submit(e);
+              if (e.key === 'Enter' && !e.shiftKey) {
+                e.preventDefault();
+                send();
+              }
             }}
             placeholder={messages.length ? 'Reply…' : 'What would you like to think through?'}
             className="min-h-10 flex-1 resize-none bg-transparent px-2 py-2 text-[1rem] text-ink placeholder:text-muted focus:outline-none"
@@ -206,10 +209,10 @@ export function PlannerPanel({
               <AudioLines aria-hidden size={20} />
             </button>
           )}
-          <button type="submit" disabled={busy || !text.trim()} aria-label="Send" className="flex h-10 w-10 items-center justify-center rounded-full bg-accent-strong text-on-accent disabled:opacity-50">
+          <button type="button" onClick={send} disabled={busy || !text.trim()} aria-label="Send" className="flex h-10 w-10 items-center justify-center rounded-full bg-accent-strong text-on-accent disabled:opacity-50">
             <Send aria-hidden size={17} />
           </button>
-        </form>
+        </div>
       )}
     </section>
   );
