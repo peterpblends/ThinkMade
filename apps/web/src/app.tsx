@@ -1,4 +1,5 @@
 import { lazy, Suspense, type ComponentType, type ReactNode } from 'react';
+import { InstallBanner } from './components/install';
 import { createBrowserRouter, RouterProvider } from 'react-router';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { AppShell, RequireAuth } from './components/app-shell';
@@ -122,6 +123,7 @@ export function App() {
       <PlayerProvider sendProgress={sendProgress} resolveSource={resolve}>
         <SyncManager />
         <RouterProvider router={router} />
+        <InstallBanner />
         <Splash />
       </PlayerProvider>
     </QueryClientProvider>
