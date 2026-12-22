@@ -64,17 +64,16 @@ export function isMacSafari(): boolean {
 /**
  * How this browser installs the app:
  * - `prompt`: the browser's own install dialog (Chrome, Edge, Samsung Internet; Android, Windows, macOS, ChromeOS, Linux).
- * - `share`: Apple's share menu, which lists Add to Home Screen (iPhone, iPad) or Add to Dock (Mac Safari). Apple gives
- *   websites no way to install directly, so this is the shortest path there is.
- * - `steps`: an Apple device whose browser can't open the share menu from a page.
+ * - `steps`: Apple devices. Apple gives websites no way to install, and the share menu a page can open leaves out
+ *   Add to Home Screen (only the browser's own Share button has it), so a short guide points to that button.
  * - `none`: already installed, or a browser that can't install web apps (Firefox on a computer).
  */
-export type InstallPath = 'prompt' | 'share' | 'steps' | 'none';
+export type InstallPath = 'prompt' | 'steps' | 'none';
 
 export function installPath(): InstallPath {
   if (isStandalone()) return 'none';
   if (deferred) return 'prompt';
-  if (isIOS() || isMacSafari()) return typeof navigator.share === 'function' ? 'share' : 'steps';
+  if (isIOS() || isMacSafari()) return 'steps';
   return 'none';
 }
 
@@ -95,13 +94,13 @@ export function useInstall() {
   return {
     standalone,
     path,
-    /** Apple devices: what the share menu's option is called there. */
+    /** Apple devices: what the browser's share menu calls the option. */
     appleAction: isMacSafari() ? 'Add to Dock' : 'Add to Home Screen',
     canPrompt: path === 'prompt',
     needsIOSInstructions: path === 'steps',
     available: path !== 'none',
     /** Starts installing. Resolves to what happened, as far as the browser says. */
-    async start(): Promise<'installed' | 'dismissed' | 'shared' | 'steps' | 'unavailable'> {
+    async start(): Promise<'installed' | 'dismissed' | 'steps' | 'unavailable'> {
       if (deferred) {
         const e = deferred;
         await e.prompt();
@@ -110,17 +109,6 @@ export function useInstall() {
         if (outcome === 'accepted') remember(INSTALLED_KEY);
         changed();
         return outcome === 'accepted' ? 'installed' : 'dismissed';
-      }
-      if (path === 'share') {
-        try {
-          await navigator.share({ title: 'ThinkMade', url: `${location.origin}/` });
-          // The menu closed after an action; Safari doesn't say which, so assume it was added and stop asking for a while.
-          remember(INSTALLED_KEY);
-          changed();
-          return 'shared';
-        } catch {
-          return 'dismissed';
-        }
       }
       if (path === 'steps') return 'steps';
       return 'unavailable';

@@ -1,36 +1,78 @@
 import { useEffect, useState } from 'react';
-import { Share, SquarePlus, X } from 'lucide-react';
+import { ArrowDown, ArrowUp, Share, X } from 'lucide-react';
 import { INSTALLED_KEY, recently, useInstall } from '../lib/install';
-import { Logo } from './logo';
 import { Button } from './ui';
-import { Sheet } from './sheet';
 
-/** Only for Apple browsers that can't open the share menu from a page: where to find Add to Home Screen. */
+/** Where the browser's own Share button is: the only share menu on Apple devices that has Add to Home Screen. */
+export type SharePlace = { at: 'bottom' | 'bottom-right' | 'top-right'; tap: string };
+
+export function sharePlace(
+  ua: string = typeof navigator === 'undefined' ? '' : navigator.userAgent,
+  touch: number = typeof navigator === 'undefined' ? 0 : navigator.maxTouchPoints,
+): SharePlace {
+  // Chrome, Edge and Firefox on iPhone and iPad: Share is in the address bar, top right.
+  if (/CriOS|EdgiOS|FxiOS/.test(ua)) return { at: 'top-right', tap: 'Tap Share above' };
+  // iPad (which reports itself as a Mac) and Safari on a Mac: Share is in the toolbar, top right.
+  if (/iPad/.test(ua) || /Macintosh/.test(ua)) return { at: 'top-right', tap: touch > 1 || /iPad/.test(ua) ? 'Tap Share above' : 'Click Share above' };
+  // Safari 26 on iPhone keeps Share under the ••• button, bottom right; earlier versions have it bottom centre.
+  if (Number(ua.match(/Version\/(\d+)/)?.[1] ?? 0) >= 26) return { at: 'bottom-right', tap: 'Tap ••• below, then Share' };
+  return { at: 'bottom', tap: 'Tap Share below' };
+}
+
+const ARROW_POSITION: Record<SharePlace['at'], string> = {
+  bottom: 'bottom-[calc(0.5rem+env(safe-area-inset-bottom))] inset-x-3 items-center',
+  'bottom-right': 'bottom-[calc(0.5rem+env(safe-area-inset-bottom))] inset-x-3 items-end',
+  'top-right': 'top-[calc(0.5rem+env(safe-area-inset-top))] inset-x-3 items-end',
+};
+
+/**
+ * Apple devices: Apple lets no website install itself or open the browser's own Share menu, so this dims the page
+ * and points a large arrow at the Share button, where Add to Home Screen (or Add to Dock) is. Tap anywhere to close.
+ */
 export function IOSInstallSheet({ open, onClose, action = 'Add to Home Screen' }: { open: boolean; onClose: () => void; action?: string }) {
+  useEffect(() => {
+    if (!open) return;
+    const k = (e: KeyboardEvent) => e.key === 'Escape' && onClose();
+    window.addEventListener('keydown', k);
+    return () => window.removeEventListener('keydown', k);
+  }, [open, onClose]);
+  if (!open) return null;
+  const place = sharePlace();
+  const up = place.at === 'top-right';
+  const Arrow = up ? ArrowUp : ArrowDown;
   return (
-    <Sheet open={open} onClose={onClose} title="Install ThinkMade">
-      <ol className="flex flex-col gap-3 text-[0.98rem]">
-        <li className="flex items-start gap-3">
-          <Share aria-hidden className="mt-0.5 shrink-0 text-accent-ink" size={22} />
-          <span>
-            Tap the <strong>Share</strong> button.
-          </span>
-        </li>
-        <li className="flex items-start gap-3">
-          <SquarePlus aria-hidden className="mt-0.5 shrink-0 text-accent-ink" size={22} />
-          <span>
-            Choose <strong>{action}</strong>.
-          </span>
-        </li>
-      </ol>
-      <Button block className="mt-5" onClick={onClose}>
-        Got it
-      </Button>
-    </Sheet>
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-label={`How to ${action.toLowerCase().replace('add to', 'add ThinkMade to your')}`}
+      className="fixed inset-0 z-[60] bg-black/80 text-white"
+      onClick={onClose}
+    >
+      <div className={`absolute flex gap-2 ${ARROW_POSITION[place.at]} ${up ? 'flex-col-reverse' : 'flex-col'}`}>
+        <p className="w-full max-w-sm self-center rounded-2xl bg-surface px-4 py-3 text-center text-[1.05rem] font-semibold leading-snug text-ink shadow-lg">
+          {place.tap.split('Share').map((part, i) => (
+            <span key={i}>
+              {i > 0 && (
+                <>
+                  <span className="whitespace-nowrap">
+                    <Share aria-hidden className="mx-0.5 -mt-1 inline text-accent-ink" size={20} />
+                    Share
+                  </span>
+                </>
+              )}
+              {part}
+            </span>
+          ))}
+          <span className="block font-normal text-muted">then {action}</span>
+          <span className="mt-2 block text-xs font-normal text-muted">Tap anywhere to close</span>
+        </p>
+        <Arrow aria-hidden strokeWidth={3} size={56} className={`drop-shadow-lg motion-safe:animate-bounce ${place.at === 'bottom' ? '' : 'mr-1'}`} />
+      </div>
+    </div>
   );
 }
 
-/** Starts installing: the browser's install dialog, or Apple's share menu with Add to Home Screen / Add to Dock in it. */
+/** Starts installing: the browser's install dialog, or on Apple devices an arrow to the Share button, where Add to Home Screen / Add to Dock is. */
 export function useInstallAction() {
   const install = useInstall();
   const [stepsOpen, setStepsOpen] = useState(false);
@@ -53,7 +95,7 @@ const SHOW_AFTER_MS = 1500;
 
 /**
  * Offers to put ThinkMade on the home screen or desktop, on every page, whenever it isn't installed on this device.
- * One tap installs (or, on Apple devices, opens the share menu where Add to Home Screen is). Dismissed, it comes
+ * One tap installs (or, on Apple devices, points at the Share button, where Add to Home Screen is). Dismissed, it comes
  * back after a week; after installing, it stays away.
  */
 export function InstallBanner({ delayMs = SHOW_AFTER_MS }: { delayMs?: number }) {
@@ -70,8 +112,6 @@ export function InstallBanner({ delayMs = SHOW_AFTER_MS }: { delayMs?: number })
 
   if (!action.available || hidden || !ready) return action.sheet;
 
-  const apple = action.path === 'share' || action.path === 'steps';
-  const label = apple ? action.appleAction : 'Install app';
 
   const dismiss = () => {
     setHidden(true);
@@ -89,28 +129,22 @@ export function InstallBanner({ delayMs = SHOW_AFTER_MS }: { delayMs?: number })
         aria-label="Install ThinkMade"
         className="px-safe fixed inset-x-0 top-[calc(3.75rem+env(safe-area-inset-top))] z-40 mx-auto max-w-xl px-3"
       >
-        <div className="flex items-center gap-3 rounded-2xl border border-line bg-surface py-2.5 pl-3 pr-1.5 shadow-lg">
-          <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-surface-2" aria-hidden>
-            <Logo size={22} />
-          </span>
-          <p className="min-w-0 flex-1 text-sm leading-snug text-ink">
-            <strong className="block">Get the ThinkMade app</strong>
-            <span className="text-muted">{apple ? `One tap, then ${action.appleAction}.` : 'Opens full screen, right from your home screen.'}</span>
-          </p>
+        <div className="flex items-center gap-2 rounded-2xl border border-line bg-surface py-2 pl-4 pr-1.5 shadow-lg">
+          <p className="min-w-0 flex-1 text-sm font-semibold leading-snug text-ink">Get the ThinkMade app</p>
           <Button
-            className="min-h-11 shrink-0 px-4 text-sm"
+            className="min-h-11 shrink-0 whitespace-nowrap px-4 text-sm"
             disabled={busy}
             onClick={async () => {
               setBusy(true);
               try {
                 const result = await action.start();
-                if (result === 'installed' || result === 'shared') setHidden(true);
+                if (result === 'installed') setHidden(true);
               } finally {
                 setBusy(false);
               }
             }}
           >
-            {label}
+            Install
           </Button>
           <button type="button" className="flex min-h-11 min-w-11 items-center justify-center rounded-full text-muted hover:text-ink" onClick={dismiss} aria-label="Not now">
             <X size={18} aria-hidden />

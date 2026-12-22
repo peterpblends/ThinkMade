@@ -39,41 +39,48 @@ describe('install banner', () => {
     act(() => void window.dispatchEvent(event));
     expect(event.defaultPrevented).toBe(true);
 
-    await userEvent.click(await screen.findByRole('button', { name: 'Install app' }));
+    await userEvent.click(await screen.findByRole('button', { name: 'Install' }));
     expect(prompt).toHaveBeenCalledTimes(1);
     expect(screen.queryByRole('region', { name: 'Install ThinkMade' })).toBeNull();
     expect(localStorage.getItem('tm-installed')).not.toBeNull();
   });
 
-  it("on iPhone, one tap opens Apple's share menu (where Add to Home Screen is), with no instructions to read", async () => {
+  it("on iPhone, one tap points an arrow at Safari's Share button (a page-opened share menu leaves out Add to Home Screen)", async () => {
     device(UA.iphone, { touch: 5 });
     const share = vi.fn(async () => {});
     Object.defineProperty(navigator, 'share', { configurable: true, value: share });
     const { InstallBanner } = await load();
     render(<InstallBanner delayMs={0} />);
-    await userEvent.click(screen.getByRole('button', { name: 'Add to Home Screen' }));
-    expect(share).toHaveBeenCalledWith({ title: 'ThinkMade', url: `${location.origin}/` });
+    const banner = screen.getByRole('region', { name: 'Install ThinkMade' });
+    expect(banner.textContent).toBe('Get the ThinkMade appInstall');
+    expect(banner.querySelector('svg[role="img"], [role="img"]')).toBeNull();
+    await userEvent.click(screen.getByRole('button', { name: 'Install' }));
+    expect(share).not.toHaveBeenCalled();
+    const guide = screen.getByRole('dialog', { name: 'How to add ThinkMade to your home screen' });
+    expect(guide.textContent).toContain('Tap Share below');
+    expect(guide.textContent).toContain('then Add to Home Screen');
+    await userEvent.click(guide);
     expect(screen.queryByRole('dialog')).toBeNull();
-    expect(screen.queryByRole('region', { name: 'Install ThinkMade' })).toBeNull();
-  });
-
-  it('keeps the offer when the share menu is closed without choosing anything', async () => {
-    device(UA.iphone, { touch: 5 });
-    Object.defineProperty(navigator, 'share', { configurable: true, value: vi.fn(async () => Promise.reject(new DOMException('cancelled', 'AbortError'))) });
-    const { InstallBanner } = await load();
-    render(<InstallBanner delayMs={0} />);
-    await userEvent.click(screen.getByRole('button', { name: 'Add to Home Screen' }));
     expect(screen.getByRole('region', { name: 'Install ThinkMade' })).toBeTruthy();
   });
 
-  it('on a Mac in Safari, offers Add to Dock from the same one tap', async () => {
+  it("points at each Apple browser's own Share button", async () => {
+    const { sharePlace } = await load();
+    expect(sharePlace(UA.iphone, 5)).toEqual({ at: 'bottom', tap: 'Tap Share below' });
+    expect(sharePlace(UA.iphone.replace('Version/18.2', 'Version/26.0'), 5)).toEqual({ at: 'bottom-right', tap: 'Tap ••• below, then Share' });
+    expect(sharePlace(UA.iphone.replace('Version/18.2', 'CriOS/131.0'), 5).at).toBe('top-right');
+    expect(sharePlace(UA.macSafari, 5)).toEqual({ at: 'top-right', tap: 'Tap Share above' });
+    expect(sharePlace(UA.macSafari, 0)).toEqual({ at: 'top-right', tap: 'Click Share above' });
+  });
+
+  it('on a Mac in Safari, points at Share for Add to Dock', async () => {
     device(UA.macSafari);
-    const share = vi.fn(async () => {});
-    Object.defineProperty(navigator, 'share', { configurable: true, value: share });
     const { InstallBanner } = await load();
     render(<InstallBanner delayMs={0} />);
-    await userEvent.click(screen.getByRole('button', { name: 'Add to Dock' }));
-    expect(share).toHaveBeenCalled();
+    await userEvent.click(screen.getByRole('button', { name: 'Install' }));
+    const guide = screen.getByRole('dialog', { name: 'How to add ThinkMade to your dock' });
+    expect(guide.textContent).toContain('Click Share above');
+    expect(guide.textContent).toContain('then Add to Dock');
   });
 
   it('is not shown when already opened as the installed app, in browsers that cannot install, or after Not now', async () => {
