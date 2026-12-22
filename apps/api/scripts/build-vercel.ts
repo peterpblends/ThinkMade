@@ -137,7 +137,7 @@ export async function bundleApi(funcDir: string, indexHtml?: string): Promise<vo
   writeFileSync(
     join(funcDir, '.vc-config.json'),
     JSON.stringify(
-      { runtime: NODE_RUNTIME, handler: 'index.mjs', launcherType: 'Nodejs', shouldAddHelpers: false, supportsResponseStreaming: true, maxDuration: 30 },
+      { runtime: NODE_RUNTIME, handler: 'index.mjs', launcherType: 'Nodejs', shouldAddHelpers: false, supportsResponseStreaming: true, maxDuration: 60 },
       null,
       2,
     ) + '\n',

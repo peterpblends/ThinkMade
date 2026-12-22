@@ -1,6 +1,5 @@
 import { and, asc, desc, eq } from 'drizzle-orm';
 import { Hono } from 'hono';
-import { streamSSE } from 'hono/streaming';
 import { z } from 'zod';
 import { LlmError, ProviderNotConfiguredError, type ChatMessage } from '@thinkmade/ai';
 import { getActivePrompts, schema } from '@thinkmade/db';
@@ -11,6 +10,7 @@ import { requireFeature } from '../middleware/feature';
 import { rateLimit } from '../middleware/rate-limit';
 import { requireVerified, type AppVariables } from '../middleware/session';
 import { requireTerms } from '../terms';
+import { streamLiveReply } from '../live-reply';
 import { episodeDetails, readableSeries } from './series';
 
 const messageBody = z.strictObject({
@@ -135,7 +135,10 @@ export function coachRoutes(ctx: AppContext) {
 
       // Someone is waiting: a model at its limit hands over to the next at once instead of waiting.
       // A model that hasn't started answering within a few seconds hands over too.
-      const options = spoken ? { temperature: 0.7, maxTokens: 300, maxRateLimitWaitMs: 1500, firstTokenTimeoutMs: 4000 } : { temperature: 0.6, maxTokens: 3000, maxRateLimitWaitMs: 1500, firstTokenTimeoutMs: 6000 };
+      // Reasoning models count their thinking against maxTokens, so a spoken reply still gets room to think.
+      const options = spoken
+        ? { temperature: 0.7, maxTokens: 900, maxRateLimitWaitMs: 1500, firstTokenTimeoutMs: 5000, idleTimeoutMs: 12_000 }
+        : { temperature: 0.6, maxTokens: 3000, maxRateLimitWaitMs: 1500, firstTokenTimeoutMs: 8000, idleTimeoutMs: 12_000 };
       const failure = (err: unknown) => {
         if (err instanceof ProviderNotConfiguredError) return { status: 503 as const, body: { error: 'coach_unavailable', message: 'Coaching is not configured on this server yet.' } };
         console.error('[coach] model call failed', err instanceof LlmError ? err.message : err);
@@ -162,19 +165,21 @@ export function coachRoutes(ctx: AppContext) {
 
       // Streamed: the reply appears (and is spoken) as the model writes it, the way a chat assistant answers.
       if (c.req.header('accept')?.includes('text/event-stream')) {
-        return streamSSE(c, async (stream) => {
-          const abort = new AbortController();
-          stream.onAbort(() => abort.abort());
-          try {
+        return streamLiveReply(c, {
+          failure: (err) => failure(err),
+          run: async ({ signal, delta, restart, attempt }) => {
             const llm = await ctx.llm('coach');
-            const res = await llm.chat(messages, { ...options, signal: abort.signal, onToken: (text) => void stream.writeSSE({ event: 'delta', data: JSON.stringify({ text }) }) });
+            const res = await llm.chat(messages, {
+              ...options,
+              ...(attempt > 0 ? { tryResting: true, firstTokenTimeoutMs: 12_000 } : {}),
+              signal,
+              onRestart: restart,
+              onToken: delta,
+            });
             const replyText = res.content.trim();
             if (!replyText) throw new LlmError('The coach returned an empty reply');
-            await stream.writeSSE({ event: 'done', data: JSON.stringify(await save(replyText, res.usage.promptTokens + res.usage.completionTokens)) });
-          } catch (err) {
-            if (abort.signal.aborted) return;
-            await stream.writeSSE({ event: 'error', data: JSON.stringify(failure(err).body) });
-          }
+            return save(replyText, res.usage.promptTokens + res.usage.completionTokens);
+          },
         });
       }
 

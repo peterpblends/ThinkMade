@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { AudioLines, Check, Send, Square, X } from 'lucide-react';
+import { AudioLines, Check, RotateCcw, Send, Square, X } from 'lucide-react';
 import { ApiError, streamApi, transcribeTurn, warmServer } from '../lib/api';
 import { createCoachSpeaker } from '../lib/coach-voice';
 import { useVoiceConversation, type ConversationTurn } from '../lib/conversation';
@@ -83,11 +83,16 @@ export function PlannerPanel({
   const applyRef = useRef(onApply);
   applyRef.current = onApply;
 
-  /** Sends what the listener said; returns the planner's reply once it has finished. */
-  const ask = async (content: string, opts: { spoken?: boolean; signal?: AbortSignal; onText?: (soFar: string) => void } = {}) => {
-    const history: Message[] = [...latest.current.messages, { role: 'user', content }];
+  const [slow, setSlow] = useState(false);
+  /** The last request that got no answer, to send again with one tap. */
+  const [failed, setFailed] = useState<Message[] | null>(null);
+
+  /** Asks the planner to answer the conversation so far; returns its reply once it has finished. */
+  const request = async (history: Message[], opts: { spoken?: boolean; signal?: AbortSignal; onText?: (soFar: string) => void } = {}) => {
     setMessages(history);
     setError(null);
+    setFailed(null);
+    setSlow(false);
     setBusy(true);
     setStreaming(null);
     try {
@@ -95,10 +100,11 @@ export function PlannerPanel({
         '/api/planner',
         { messages: history.map(({ role, content: c }) => ({ role, content: c })), current: latest.current.current, ...(opts.spoken ? { spoken: true } : {}) },
         (soFar) => {
-          setStreaming(naturalText(soFar.trim()));
+          setStreaming(soFar ? naturalText(soFar.trim()) : null);
           opts.onText?.(soFar);
         },
         opts.signal,
+        { onRetry: () => setSlow(true) },
       );
       applyRef.current(res.settings);
       if (res.settings.ready) setReady(true);
@@ -109,11 +115,22 @@ export function PlannerPanel({
       const body = err instanceof ApiError ? (err.body as { message?: string } | null) : null;
       const message = body?.message ?? 'The planner could not answer just now. Please try again.';
       setError(message);
+      setFailed(history);
       throw new Error(message);
     } finally {
       setBusy(false);
+      setSlow(false);
       setStreaming(null);
     }
+  };
+
+  /** Sends what the listener said; returns the planner's reply once it has finished. */
+  const ask = (content: string, opts: { spoken?: boolean; signal?: AbortSignal; onText?: (soFar: string) => void } = {}) =>
+    request([...latest.current.messages, { role: 'user', content }], opts);
+
+  /** Asks again for the reply that didn't come, without sending the message twice. */
+  const retry = () => {
+    if (failed && !busy) void request(failed).catch(() => {});
   };
 
   const talk = useVoiceConversation(
@@ -167,12 +184,28 @@ export function PlannerPanel({
             )}
           </div>
         ))}
-        {busy && (streaming ? <Bubble role="assistant">{streaming}</Bubble> : <p role="status" className="text-sm text-muted">Thinking…</p>)}
+        {busy &&
+          (streaming ? (
+            <Bubble role="assistant">{streaming}</Bubble>
+          ) : (
+            <p role="status" className="text-sm text-muted">
+              {slow ? 'Taking a little longer than usual. Still working on it…' : 'Thinking…'}
+            </p>
+          ))}
         <div ref={endRef} />
       </div>
 
       {ready && !busy && <p className="rounded-xl bg-sage-soft px-3 py-2 text-sm font-medium text-sage-ink">Your podcast is set up. Press Create My Podcasts when you're ready, or keep talking to change anything.</p>}
-      {error && <p role="alert" className="text-sm text-danger">{error}</p>}
+      {error && (
+        <div role="alert" className="flex items-center justify-between gap-3 rounded-xl border border-line bg-surface-2 px-3 py-2">
+          <p className="text-sm text-danger">{error}</p>
+          {failed && (
+            <button type="button" onClick={retry} className="inline-flex min-h-10 shrink-0 items-center gap-1.5 rounded-full border border-line bg-surface px-3 text-sm font-semibold">
+              <RotateCcw aria-hidden size={14} /> Try again
+            </button>
+          )}
+        </div>
+      )}
       {talk.error && <p role="alert" className="text-sm text-danger">{talk.error}</p>}
 
       {talking ? (
