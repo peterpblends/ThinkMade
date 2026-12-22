@@ -39,41 +39,43 @@ describe('install banner', () => {
     act(() => void window.dispatchEvent(event));
     expect(event.defaultPrevented).toBe(true);
 
-    await userEvent.click(await screen.findByRole('button', { name: 'Install app' }));
+    await userEvent.click(await screen.findByRole('button', { name: 'Install' }));
     expect(prompt).toHaveBeenCalledTimes(1);
     expect(screen.queryByRole('region', { name: 'Install ThinkMade' })).toBeNull();
     expect(localStorage.getItem('tm-installed')).not.toBeNull();
   });
 
-  it("on iPhone, one tap opens Apple's share menu (where Add to Home Screen is), with no instructions to read", async () => {
+  it('on iPhone, one tap shows exactly where Add to Home Screen is (a page-opened share menu leaves it out)', async () => {
     device(UA.iphone, { touch: 5 });
     const share = vi.fn(async () => {});
     Object.defineProperty(navigator, 'share', { configurable: true, value: share });
     const { InstallBanner } = await load();
     render(<InstallBanner delayMs={0} />);
-    await userEvent.click(screen.getByRole('button', { name: 'Add to Home Screen' }));
-    expect(share).toHaveBeenCalledWith({ title: 'ThinkMade', url: `${location.origin}/` });
-    expect(screen.queryByRole('dialog')).toBeNull();
-    expect(screen.queryByRole('region', { name: 'Install ThinkMade' })).toBeNull();
-  });
-
-  it('keeps the offer when the share menu is closed without choosing anything', async () => {
-    device(UA.iphone, { touch: 5 });
-    Object.defineProperty(navigator, 'share', { configurable: true, value: vi.fn(async () => Promise.reject(new DOMException('cancelled', 'AbortError'))) });
-    const { InstallBanner } = await load();
-    render(<InstallBanner delayMs={0} />);
-    await userEvent.click(screen.getByRole('button', { name: 'Add to Home Screen' }));
+    const banner = screen.getByRole('region', { name: 'Install ThinkMade' });
+    expect(banner.textContent).toBe('Get the ThinkMade appInstall');
+    expect(banner.querySelector('svg[role="img"], [role="img"]')).toBeNull();
+    await userEvent.click(screen.getByRole('button', { name: 'Install' }));
+    expect(share).not.toHaveBeenCalled();
+    const guide = screen.getByLabelText('Add ThinkMade to your Home Screen');
+    expect(guide.textContent).toContain('at the bottom of the screen');
+    expect(guide.textContent).toContain('Add to Home Screen');
+    await userEvent.click(screen.getByRole('button', { name: 'Got it', hidden: true }));
     expect(screen.getByRole('region', { name: 'Install ThinkMade' })).toBeTruthy();
   });
 
-  it('on a Mac in Safari, offers Add to Dock from the same one tap', async () => {
+  it("points to each Apple browser's own Share button", async () => {
+    const { shareButtonPlace } = await load();
+    expect(shareButtonPlace(UA.iphone)).toMatch(/bottom of the screen/);
+    expect(shareButtonPlace(UA.iphone.replace('Version/18.2', 'CriOS/131.0'))).toMatch(/beside the address bar/);
+  });
+
+  it('on a Mac in Safari, guides to Add to Dock', async () => {
     device(UA.macSafari);
-    const share = vi.fn(async () => {});
-    Object.defineProperty(navigator, 'share', { configurable: true, value: share });
     const { InstallBanner } = await load();
     render(<InstallBanner delayMs={0} />);
-    await userEvent.click(screen.getByRole('button', { name: 'Add to Dock' }));
-    expect(share).toHaveBeenCalled();
+    await userEvent.click(screen.getByRole('button', { name: 'Install' }));
+    const guide = screen.getByLabelText('Add ThinkMade to your Dock');
+    expect(guide.textContent).toContain('choose File in the menu bar');
   });
 
   it('is not shown when already opened as the installed app, in browsers that cannot install, or after Not now', async () => {

@@ -11,7 +11,9 @@ test('a first visit offers to install the app, and Not now puts it away', async 
   const apple = /iPhone|iPad/.test(await page.evaluate(() => navigator.userAgent));
   if (!apple) return;
   await expect(offer).toBeVisible();
-  await expect(offer.getByRole('button', { name: 'Add to Home Screen' })).toBeVisible();
+  await offer.getByRole('button', { name: 'Install', exact: true }).click();
+  await expect(page.getByRole('dialog', { name: 'Add ThinkMade to your Home Screen' })).toBeVisible();
+  await page.getByRole('button', { name: 'Got it' }).click();
   await offer.getByRole('button', { name: 'Not now' }).click();
   await expect(offer).toBeHidden();
   await page.reload();
