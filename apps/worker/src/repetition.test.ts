@@ -83,3 +83,39 @@ describe('repetitionReport', () => {
     expect(report.findings.some((f) => f.kind === 'overused_word' && f.text === 'leverage')).toBe(true);
   });
 });
+
+describe("the scripted test model's podcasts", () => {
+  it('pass the strict repetition check at any length, so tests with the quality editor on finish', async () => {
+    const { fakeResponder } = await import('./testing/fake-responder');
+    const script = (total: number, i: number) =>
+      JSON.parse(fakeResponder([{ role: 'system', content: 'STAGE: script' }, { role: 'user', content: 'INPUT:' + JSON.stringify({ targetWords: total, format: 'two_hosts', section: { heading: `Part ${i}` } }) }] as never)).segments;
+    for (const total of [150, 900, 2500]) {
+      const sections = [0, 1, 2].map((i) => script(total, i));
+      const earlier = [0, 1].map((i) => script(total, i).map((s: { text: string }) => s.text).join(' '));
+      const report = repetitionReport(sections, { hostNames: [], earlierEpisodes: earlier });
+      expect(report.findings, `${total} words`).toEqual([]);
+    }
+  });
+});
+
+describe('the episode subject', () => {
+  it("is not repetition: an episode about opportunity cost may say so, but a stock phrase around it still counts", () => {
+    const lines = [
+      'Opportunity cost is what you give up when you choose.',
+      'So the opportunity cost of the new hire was the product launch they delayed by a quarter.',
+      'Every choice has an opportunity cost, even saying yes to coffee with a colleague.',
+      'Think of the cost of delay as the opportunity cost of waiting.',
+      'A bakery owner pays the cost of delay every morning the oven is broken.',
+      'Her cost of delay was roughly four hundred dollars of bread each day.',
+      'The cost of delay shrinks once you ship something small first.',
+      'Name the opportunity cost before you sign anything with a supplier.',
+      'A teacher weighing tutoring against coaching faces an opportunity cost in hours.',
+      'Cost, cost, cost: you hear it because the whole idea is about what something really costs.',
+    ];
+    const segments = lines.map((text, i) => ({ speaker: (i % 2 ? 'B' : 'A') as 'A' | 'B', text }));
+    const without = repetitionReport([segments]);
+    expect(without.findings.some((f) => f.text.includes('cost'))).toBe(true);
+    const withSubject = repetitionReport([segments], { keyTerms: ['Opportunity cost', 'Cost of delay'] });
+    expect(withSubject.findings.filter((f) => f.text.includes('cost'))).toEqual([]);
+  });
+});

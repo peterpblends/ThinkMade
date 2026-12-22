@@ -72,9 +72,12 @@ function overlap(a: Set<string>, b: Set<string>) {
  * A strict look at repetition in a script: phrases said again and again, sentences repeated word for word or
  * nearly so, the same opening words turn after turn (verbal tics), a word leaned on too often, phrases lifted
  * from earlier episodes of the same podcast, and a small vocabulary overall. Listeners notice all of these.
+ * `keyTerms` (the episode's subject) are left out, as host names are.
  */
-export function repetitionReport(sections: Segment[][], opts: { hostNames?: string[]; earlierEpisodes?: string[] } = {}): RepetitionReport {
-  const names = new Set((opts.hostNames ?? []).flatMap((n) => words(n)));
+export function repetitionReport(sections: Segment[][], opts: { hostNames?: string[]; earlierEpisodes?: string[]; keyTerms?: string[] } = {}): RepetitionReport {
+  // Hosts' names, and the words of what the episode is about (its mental models, title and book): saying "opportunity
+  // cost" or "the cost of delay" again and again is the subject, not a tic. A phrase still counts once it adds other words.
+  const names = new Set([...(opts.hostNames ?? []), ...(opts.keyTerms ?? [])].flatMap((n) => words(n)));
   const all = sections.flat();
   const allWords = all.flatMap((s) => words(s.text));
   const total = allWords.length;

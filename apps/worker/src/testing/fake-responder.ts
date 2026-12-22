@@ -23,16 +23,27 @@ export function inputOf(messages: ChatMessage[]): Record<string, any> {
   return i >= 0 ? JSON.parse(text.slice(i + 6)) : {};
 }
 
-// Word lists of different prime lengths, combined so no phrase of four or more words comes back and no word is
-// leaned on: the scripted podcast passes the strict repetition check the way a well-written one does.
-const OPENERS = 'Picture|Consider|Remember|Take|Notice|Think about|Look at|Imagine|Recall|Watch|Ask about|Start with|Compare|Follow|Weigh|Revisit|Question|Describe|Sketch'.split('|');
-const WHO = 'a nurse|my neighbour|one founder|a pilot|our editor|a teacher|some farmer|that baker|a surveyor|my cousin|a chemist|one ranger|a tailor|our auditor|a sailor|one painter|a mechanic|that broker|a librarian|one dancer|a jeweller|our plumber|a referee|one gardener|a translator|that potter|a courier|our curator|a geologist|one violinist|a carpenter'.split('|');
-const DOING = 'pricing|delaying|splitting|testing|ranking|mapping|trimming|doubling|pausing|funding|staffing|rescheduling|declining|bundling|outsourcing|scaling|piloting|merging|renaming|automating|shelving|reviewing|auditing|sequencing|hedging|forecasting|budgeting|drafting|negotiating|prototyping|simplifying|tracking|chunking|pruning|batching|swapping|reframing'.split('|');
-const WHAT = 'two offers|a shipment|three bids|spare capacity|an orchard|weekend shifts|its roadmap|old inventory|a lease|holiday cover|their pricing|a backlog|new hires|one supplier|loose ends|a renovation|seasonal demand|a festival|night routes|software licences|grant money'.split('|');
-const WHEN = 'before winter|after lunch|during harvest|on Tuesday|at dawn|mid-season|by Friday|last spring|in March|overnight|this quarter|next month|at closing|on deadline|around payday|after inspection|during audits|before launch|at midnight|in autumn|on weekends|after storms|during exams'.split('|');
-const WHY = 'because cash ran short|since rain arrived early|when prices jumped|as rivals moved first|once costs doubled|after customers complained|while staff were away|though nobody asked|so margins held|until demand settled|whenever trucks stalled|unless partners agreed|because rules changed'.split('|');
+// Scripted lines that never repeat a phrase, however long the script: every sentence carries made-up names that are
+// never used twice, placed so that any four words in a row include one, and the ordinary words come from lists long
+// enough that none is leaned on. The scripted podcast passes the strict repetition check the way a well-written one does.
+const OPENERS = 'Picture Consider Remember Notice Imagine Recall Watch Compare Follow Weigh Revisit Question Describe Sketch Contrast Examine Study'.split(' ');
+const WHO = 'nurses pilots founders editors teachers farmers bakers surveyors chemists rangers tailors auditors sailors painters mechanics brokers librarians dancers jewellers plumbers referees gardeners translators'.split(' ');
+const DOING = 'pricing delaying splitting testing ranking mapping trimming doubling pausing funding staffing declining bundling scaling piloting merging renaming automating shelving reviewing sequencing hedging forecasting budgeting drafting negotiating prototyping simplifying tracking'.split(' ');
+const WHAT = 'offers shipments bids orchards shifts roadmaps inventory leases backlogs hires suppliers renovations festivals routes licences grants contracts warehouses menus'.split(' ');
+const WHEN = 'yesterday overnight beforehand afterwards weekly monthly quarterly annually lately recently tomorrow eventually immediately gradually seasonally nightly'.split(' ');
+const SYLLABLES = 'ka ro mi tu ze la vo ni sa pe gu fi do ba re ko ly ma te wu'.split(' ');
 
 let sentenceCounter = 0;
+/** A made-up name used only once: n written in syllables. */
+function coined(n: number): string {
+  let out = '';
+  let x = n + 400; // at least three syllables
+  do {
+    out += SYLLABLES[x % SYLLABLES.length];
+    x = Math.floor(x / SYLLABLES.length);
+  } while (x > 0);
+  return out;
+}
 /** Distinct, varied sentences (so the repetition check passes) of roughly `target` words. */
 function words(target: number): string {
   const out: string[] = [];
@@ -40,7 +51,9 @@ function words(target: number): string {
   while (n < target) {
     const k = sentenceCounter++;
     const pick = (list: string[], stride: number) => list[(k * stride) % list.length]!;
-    const s = `${pick(OPENERS, 1)} ${pick(WHO, 7)} ${pick(DOING, 5)} ${pick(WHAT, 11)} ${pick(WHEN, 3)} ${pick(WHY, 4)}.`;
+    const name = (slot: number) => coined(k * 3 + slot);
+    const cap = (w: string) => w[0]!.toUpperCase() + w.slice(1);
+    const s = `${pick(OPENERS, 1)} ${pick(WHO, 7)} ${cap(name(0))} ${pick(DOING, 5)} ${cap(name(1))} ${pick(WHAT, 3)} ${cap(name(2))} ${pick(WHEN, 3)}.`;
     out.push(s);
     n += s.split(' ').length;
   }
