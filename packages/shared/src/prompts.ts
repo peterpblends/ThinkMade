@@ -133,6 +133,7 @@ If "castProblems" is given, the last draft of this section broke these rules: wr
 - When naturalDelivery is true, write the way people actually talk, not the way they write: mostly short sentences with the odd long one, thoughts that change direction mid-sentence ("It's not that— well, it's more that..."), a speaker briefly correcting or rephrasing themselves, small asides, questions answered with a pause for thought ("Hm. I think it's..."), and natural connectors ("so", "and honestly", "I mean", "you know"). Use these lightly, a few per section, and never "um" or "uh". Put a quick reaction from the other host in its own short line where a listener would hear one.
 - Hit the target word count closely; it controls the episode length.
 If "qualityIssues" is given, an earlier draft of this episode failed quality review for these reasons: write a completely fresh version that avoids every one of them (don't reuse the earlier draft's lines).
+If "editorReview" is given, a senior editor reviewed earlier drafts: follow every one of its directives exactly, never use any of its bannedPhrases (or close variants of them), and never repeat a point, example, story or sentence used elsewhere in the episode.
 If "continueFrom" is given, the section so far ends with that text: continue the conversation from exactly there with about "wordsNeeded" more words, without repeating anything already said.
 Also return a 2–3 sentence summary of what this section covered.
 Shape: {"segments": [{"speaker": "A" | "B" | "C" | "D", "text": string}], "summary": string}`;

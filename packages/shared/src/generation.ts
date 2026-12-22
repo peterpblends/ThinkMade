@@ -76,6 +76,8 @@ export interface GenerationOptions {
   naturalDelivery?: boolean;
   /** Hosts mention ThinkMade when they open and close each episode (an administrator's switch). */
   brandMentions?: boolean;
+  /** Episodes that fail review go to the automatic quality editor instead of being held for a person (an administrator's switch). */
+  qualityAgent?: boolean;
   /** A job that voices an existing series in another language (its text is already translated). */
   translate?: { language: string };
   /** Female or male voices for every host and guest, unless the listener described a host otherwise. */

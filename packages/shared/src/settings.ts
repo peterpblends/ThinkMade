@@ -136,7 +136,7 @@ const alertsSchema = z.strictObject({
 });
 
 /** Features an administrator can switch on or off. */
-export const FEATURE_KEYS = ['coach', 'voiceCoaching', 'voiceInput', 'mediaUploads', 'accentVoices', 'languages', 'naturalDelivery', 'showArtwork', 'planner', 'brandMentions', 'episodeRemake'] as const;
+export const FEATURE_KEYS = ['coach', 'voiceCoaching', 'voiceInput', 'mediaUploads', 'accentVoices', 'languages', 'naturalDelivery', 'showArtwork', 'planner', 'brandMentions', 'episodeRemake', 'qualityAgent'] as const;
 export type FeatureKey = (typeof FEATURE_KEYS)[number];
 export const FEATURE_INFO: Record<FeatureKey, { label: string; description: string }> = {
   coach: { label: 'Coach Me', description: 'Listeners can ask a coach about any episode.' },
@@ -149,6 +149,11 @@ export const FEATURE_INFO: Record<FeatureKey, { label: string; description: stri
   showArtwork: { label: 'Show artwork', description: 'A cover image with the title for every podcast show.' },
   brandMentions: { label: 'ThinkMade intro and outro', description: 'Hosts mention ThinkMade when they open each episode ("Welcome to ThinkMade") and when they close it ("Thanks for listening to ThinkMade"), in their own words each time.' },
   episodeRemake: { label: 'Remake an episode', description: 'Listeners can have one episode made again (a fresh script and recording) and go back to the earlier version if they prefer it.' },
+  qualityAgent: {
+    label: 'Automatic quality editor',
+    description:
+      'When an episode fails quality review, an AI editor reads the script with the whole podcast, finds what keeps going wrong (including repeated phrases), and has it rewritten and reviewed again. Episodes are no longer held for a person: the best draft is recorded if it is close to the standard, otherwise the episode is marked as not made so the listener can make it again.',
+  },
   planner: { label: 'Plan with me', description: 'On the Create page, a conversation (typed or spoken) that asks clarifying questions and sets up the podcast.' },
 };
 const featuresSchema = z.strictObject(Object.fromEntries(FEATURE_KEYS.map((k) => [k, z.boolean()])) as Record<FeatureKey, z.ZodBoolean>);

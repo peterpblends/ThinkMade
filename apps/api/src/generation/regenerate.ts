@@ -20,6 +20,9 @@ export class RegenerateError extends Error {
  * no episodes named, every episode is. A series that never got as far as a plan is started over instead.
  * The new audio replaces the old when it is ready. Returns the job that does it.
  */
+/** The administrator's switches a remade episode follows as they are now. */
+const pick = (f: { brandMentions: boolean; qualityAgent: boolean }) => ({ brandMentions: f.brandMentions, qualityAgent: f.qualityAgent });
+
 export async function regenerateSeries(ctx: AppContext, seriesId: string, episodeIds?: string[], opts: { requirePlan?: boolean } = {}): Promise<string> {
   const [series] = await ctx.db.select().from(schema.podcastSeries).where(eq(schema.podcastSeries.id, seriesId));
   if (!series) throw new RegenerateError(404, 'not_found', 'This podcast was not found.');
@@ -63,8 +66,8 @@ export async function regenerateSeries(ctx: AppContext, seriesId: string, episod
 
   const [job] = await ctx.db
     .insert(schema.generationJob)
-    // The ThinkMade intro and outro follow the administrator's switch as it is now.
-    .values({ userId: series.userId, learningRequestId: base.learningRequestId, seriesId, options: { ...(base.options as Record<string, unknown>), brandMentions: (await ctx.settings.getActive()).settings.features.brandMentions }, state: state as Record<string, unknown> })
+    // The ThinkMade intro and outro, and the automatic quality editor, follow the administrator's switches as they are now.
+    .values({ userId: series.userId, learningRequestId: base.learningRequestId, seriesId, options: { ...(base.options as Record<string, unknown>), ...pick((await ctx.settings.getActive()).settings.features) }, state: state as Record<string, unknown> })
     .returning({ id: schema.generationJob.id });
   await ctx.db.update(schema.podcastSeries).set({ status: 'generating', updatedAt: sql`now()` }).where(eq(schema.podcastSeries.id, seriesId));
   ctx.pokeWorker();

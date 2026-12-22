@@ -106,6 +106,8 @@ export function fakeResponder(messages: ChatMessage[]): string {
         })),
       });
     case 'plan':
+      // The automatic quality editor (it runs on the plan stage's model).
+      if (inp.editorReview) return JSON.stringify(fakeEditor(inp));
       return JSON.stringify({
         episodes: (inp.episodes ?? []).map((e: { number: number; primaryModelSlug: string; sections: number }) => ({
           number: e.number,
@@ -160,6 +162,20 @@ export function fakeResponder(messages: ChatMessage[]): string {
     default:
       return '{}';
   }
+}
+
+/** The quality editor's plan; overridable by tests. */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any -- test fixture reads arbitrary stage input
+export let fakeEditor = (_inp: any): Record<string, unknown> => ({
+  assessment: 'The same phrases come back in every section and the examples repeat.',
+  rootCauses: ['Each section was written without knowing which examples the others used.'],
+  approach: 'rewrite_sections',
+  directives: ['Use each example once.', 'Never open a turn with "You know".'],
+  bannedPhrases: ['you know what'],
+  sections: [{ number: 1, problems: ['Repeats the opening example.'], instructions: 'Replace the repeated example with a new one.' }],
+});
+export function setFakeEditor(fn: typeof fakeEditor) {
+  fakeEditor = fn;
 }
 
 /** Overridable by tests that need a failing quality check. */

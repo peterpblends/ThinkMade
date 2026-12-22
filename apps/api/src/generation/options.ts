@@ -44,5 +44,6 @@ export function resolveOptions(settings: AppSettings, input: Pick<CreateGenerati
     production: settings.production,
     naturalDelivery: settings.features.naturalDelivery,
     brandMentions: settings.features.brandMentions,
+    qualityAgent: settings.features.qualityAgent,
   };
 }
