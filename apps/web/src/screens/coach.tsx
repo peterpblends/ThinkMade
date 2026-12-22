@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
-import { AudioLines, Check, ChevronLeft, Copy, Share2, Dumbbell, HelpCircle, Mic, Send, Sparkles, Square, Swords, Theater, UserRound, Volume2, VolumeX } from 'lucide-react';
+import { AudioLines, Check, ChevronLeft, Copy, Share2, Dumbbell, HelpCircle, Mic, RotateCcw, Send, Sparkles, Square, Swords, Theater, UserRound, Volume2, VolumeX } from 'lucide-react';
 import { api, ApiError, streamApi, transcribeTurn, warmServer } from '../lib/api';
 import { createCoachSpeaker } from '../lib/coach-voice';
 import { useVoiceConversation, type ConversationTurn, type VoiceConversation } from '../lib/conversation';
@@ -169,6 +169,8 @@ export function CoachView({
   busy = sending,
   creating = false,
   error,
+  onRetry,
+  slow = false,
   voice,
   talk,
   allowVoiceInput = true,
@@ -185,6 +187,10 @@ export function CoachView({
   busy?: boolean;
   creating?: boolean;
   error?: string | null;
+  /** Asks again for the reply that didn't come, when there is one to ask for. */
+  onRetry?: (() => void) | undefined;
+  /** The first try didn't answer and the app is trying again. */
+  slow?: boolean;
   voice: VoiceInput;
   /** The hands-free conversation, when switched on. */
   talk?: VoiceConversation | null;
@@ -261,7 +267,7 @@ export function CoachView({
         })}
         {sending && (
           <p role="status" className="self-start text-sm text-muted">
-            The coach is thinking…
+            {slow ? 'Taking a little longer than usual. Still working on it…' : 'The coach is thinking…'}
           </p>
         )}
         <div ref={endRef} />
@@ -269,7 +275,14 @@ export function CoachView({
 
       {error && (
         <Notice tone="error" role="alert">
-          {error}
+          <span className="flex items-center justify-between gap-3">
+            <span>{error}</span>
+            {onRetry && !busy && (
+              <button type="button" onClick={onRetry} className="inline-flex min-h-10 shrink-0 items-center gap-1.5 rounded-full border border-line bg-surface px-3 text-sm font-semibold text-ink">
+                <RotateCcw aria-hidden size={14} /> Try again
+              </button>
+            )}
+          </span>
         </Notice>
       )}
       {voice.error && <p role="alert" className="text-sm text-danger">{voice.error}</p>}
@@ -388,10 +401,18 @@ export function CoachScreen() {
   );
   // The reply streams in as the coach writes it.
   const [streaming, setStreaming] = useState<string | null>(null);
+  const [slow, setSlow] = useState(false);
+  /** The question whose answer didn't come, to ask again with one tap. */
+  const [unanswered, setUnanswered] = useState<string | null>(null);
   const send = useMutation({
-    mutationFn: (content: string) => streamApi<{ message: CoachMessage; reply: CoachMessage }>(`/api/coach/${episodeId}/messages`, { content }, setStreaming),
+    mutationFn: (content: string) =>
+      streamApi<{ message: CoachMessage; reply: CoachMessage }>(`/api/coach/${episodeId}/messages`, { content }, (soFar) => setStreaming(soFar || null), undefined, {
+        onRetry: () => setSlow(true),
+      }),
     onMutate: (content) => {
       setError(null);
+      setUnanswered(null);
+      setSlow(false);
       setStreaming(null);
       setOptimistic({ id: 'pending', role: 'user', content });
     },
@@ -402,13 +423,15 @@ export function CoachScreen() {
       qc.setQueryData<{ messages: CoachMessage[] }>(['coach', episodeId], (old) => (old ? { ...old, messages: [...old.messages, res.message, res.reply] } : old));
       await qc.invalidateQueries({ queryKey: ['coach', episodeId] });
     },
-    onError: (err) => {
+    onError: (err, content) => {
       const body = err instanceof ApiError ? (err.body as { message?: string } | null) : null;
       setError(body?.message ?? 'You seem to be offline. Coaching needs a connection.');
+      setUnanswered(content);
     },
     onSettled: () => {
       setOptimistic(null);
       setStreaming(null);
+      setSlow(false);
     },
   });
   const create = useMutation({
@@ -442,6 +465,8 @@ export function CoachScreen() {
       busy={send.isPending}
       creating={create.isPending}
       error={error}
+      onRetry={unanswered ? () => send.mutate(unanswered) : undefined}
+      slow={slow}
       voice={voice}
       talk={features.voiceCoaching ? talk : null}
       allowVoiceInput={features.voiceInput}

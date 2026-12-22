@@ -76,8 +76,20 @@ export function createOpenAiCompatibleLlm(cfg: OpenAiCompatibleConfig): LlmClien
       const timeout = AbortSignal.timeout(cfg.timeoutMs ?? 180_000);
       // A model that hasn't started answering in time is abandoned, so the next one can answer.
       const stalled = new AbortController();
-      const stallTimer = options.firstTokenTimeoutMs ? setTimeout(() => stalled.abort(), options.firstTokenTimeoutMs) : null;
-      const started = () => stallTimer && clearTimeout(stallTimer);
+      let stallTimer = options.firstTokenTimeoutMs ? setTimeout(() => stalled.abort(), options.firstTokenTimeoutMs) : null;
+      const started = () => {
+        if (stallTimer) clearTimeout(stallTimer);
+        stallTimer = null;
+      };
+      // Once it has started, a stream that goes quiet for too long has stopped: hand over instead of waiting.
+      let quiet = false;
+      let idleTimer: ReturnType<typeof setTimeout> | null = null;
+      const alive = () => {
+        started();
+        if (!options.idleTimeoutMs) return;
+        if (idleTimer) clearTimeout(idleTimer);
+        idleTimer = setTimeout(() => ((quiet = true), stalled.abort()), options.idleTimeoutMs);
+      };
       const signal = AbortSignal.any([timeout, stalled.signal, ...(options.signal ? [options.signal] : [])]);
       try {
         let res: Response;
@@ -106,7 +118,7 @@ export function createOpenAiCompatibleLlm(cfg: OpenAiCompatibleConfig): LlmClien
         }
         if (options.onToken && res.headers.get('content-type')?.includes('text/event-stream') && res.body) {
           const onToken = options.onToken;
-          return await readStream(res.body, (t) => (started(), onToken(t)), cfg.provider);
+          return await readStream(res.body, onToken, cfg.provider, alive);
         }
         const data = (await res.json()) as {
           choices?: Array<{ message?: { content?: string | null } }>;
@@ -121,17 +133,20 @@ export function createOpenAiCompatibleLlm(cfg: OpenAiCompatibleConfig): LlmClien
           usage: { promptTokens: data.usage?.prompt_tokens ?? 0, completionTokens: data.usage?.completion_tokens ?? 0 },
         };
       } catch (err) {
-        if (stalled.signal.aborted && !options.signal?.aborted) throw new LlmError(`${cfg.provider}/${cfg.model} was too slow to start answering`, 504);
+        if (stalled.signal.aborted && !options.signal?.aborted) {
+          throw new LlmError(quiet ? `${cfg.provider}/${cfg.model} stopped answering partway` : `${cfg.provider}/${cfg.model} was too slow to start answering`, 504);
+        }
         throw err;
       } finally {
         started();
+        if (idleTimer) clearTimeout(idleTimer);
       }
     },
   };
 }
 
 /** Reads an OpenAI-style server-sent event stream, passing each piece of text on as it arrives. */
-async function readStream(body: ReadableStream<Uint8Array>, onToken: (text: string) => void, provider: string): Promise<ChatResult> {
+async function readStream(body: ReadableStream<Uint8Array>, onToken: (text: string) => void, provider: string, alive: () => void = () => {}): Promise<ChatResult> {
   const reader = body.getReader();
   const decoder = new TextDecoder();
   let buffer = '';
@@ -148,6 +163,8 @@ async function readStream(body: ReadableStream<Uint8Array>, onToken: (text: stri
       return;
     }
     if (chunk.error) throw new LlmError(`${provider} stream failed: ${chunk.error.message ?? 'unknown error'}`);
+    // Any chunk shows the model is working, including a reasoning model's thinking before its first words.
+    alive();
     const piece = chunk.choices?.[0]?.delta?.content;
     if (piece) {
       content += piece;

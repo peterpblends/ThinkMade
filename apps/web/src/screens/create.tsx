@@ -4,7 +4,6 @@ import { useNavigate } from 'react-router';
 import { BRAND } from '@thinkmade/shared';
 import { api, ApiError, reportClientError, StorageUploadError, unreachableMessage, type PublicSettings } from '../lib/api';
 import { useSession } from '../lib/auth-client';
-import { InstallCard } from '../components/install';
 import { Button, Notice } from '../components/ui';
 import { Sheet } from '../components/sheet';
 import { Link } from 'react-router';
@@ -217,7 +216,6 @@ export function CreateScreen() {
         </Button>
       </Sheet>
 
-      <InstallCard />
     </div>
   );
 }

@@ -28,6 +28,21 @@ export interface ChatOptions {
    * streaming, the reply otherwise. In a conversation, a stalled model hands over to the next one quickly.
    */
   firstTokenTimeoutMs?: number;
+  /**
+   * Gives up on this model when its stream goes quiet for this long (ms) after it started: a reply that
+   * stops halfway hands over to the next model instead of leaving the listener waiting.
+   */
+  idleTimeoutMs?: number;
+  /**
+   * Called when a reply that had started streaming broke off and another model starts it again from the
+   * beginning. Without it, a reply that broke off after streaming started is an error.
+   */
+  onRestart?: () => void;
+  /**
+   * Tries models that are resting after a limit or a slow start too (not ones that are missing): for a
+   * second try at a reply someone is waiting for, when the first round found no model.
+   */
+  tryResting?: boolean;
 }
 
 export interface ChatResult {

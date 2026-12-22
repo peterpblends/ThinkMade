@@ -31,7 +31,21 @@ const voiceName = (voice: string) => voice.replace(/^gemini:/, '');
  * How the lines should sound. Gemini's speech models follow a director's note in plain words; this one asks
  * for real people talking, not an announcer reading.
  */
-export function directorNote(lines: Array<Pick<DialogueLine, 'speaker'> & Partial<Pick<DialogueLine, 'voice'>>>, language?: string): string {
+/** How fast and how animated, from the podcast's delivery settings (Gemini takes these as direction, not numbers). */
+export function deliveryDirection(speak?: Pick<SpeakOptions, 'speed' | 'expressiveness'>): string {
+  const speed = speak?.speed ?? 1;
+  const pace =
+    speed < 0.98
+      ? 'Keep an unhurried, relaxed pace and let important points land.'
+      : speed > 1.02
+        ? 'Keep a brisk, lively pace without rushing the important points.'
+        : 'Talk at an easy conversational pace: quicker through quick reactions and asides, slower when a point really matters.';
+  const x = speak?.expressiveness;
+  const energy = x === undefined ? '' : x < 0.25 ? ' Keep the delivery calm and even.' : x > 0.6 ? ' Be animated and expressive, with real surprise, amusement and enthusiasm where the lines call for it.' : '';
+  return `${pace}${energy} Hesitations, self-corrections and half-finished thoughts in the lines are real thinking: perform them naturally, never as if reading.`;
+}
+
+export function directorNote(lines: Array<Pick<DialogueLine, 'speaker'> & Partial<Pick<DialogueLine, 'voice'>>>, language?: string, speak?: Pick<SpeakOptions, 'speed' | 'expressiveness'>): string {
   const people = [...new Map(lines.map((l) => [l.speaker, l.voice])).entries()];
   const lang = language && language !== 'en' ? ` Speak in the language the lines are written in.` : '';
   if (people.length > 1) {
@@ -43,9 +57,9 @@ export function directorNote(lines: Array<Pick<DialogueLine, 'speaker'> & Partia
         return `${speakerLabel(i)} is ${name}${gender ? `, a ${gender === 'female' ? 'woman' : 'man'}` : ''}`;
       })
       .join('; ');
-    return `Perform this as a real, relaxed podcast conversation: two people who know each other well, talking naturally and warmly, with genuine reactions, natural rhythm and pace, light laughter only where it fits, and no announcer voice. ${who}. Each line is spoken only by the speaker labelled at its start, in that speaker's own voice, even when the line mentions the other person's name. Never read the labels aloud.${lang}`;
+    return `Perform this as a real, relaxed podcast conversation: two people who know each other well, talking naturally and warmly, with genuine reactions, natural rhythm and pace, light laughter only where it fits, and no announcer voice. Quick reactions come in right after the other person finishes; a question is asked like a real question, curious and open. ${deliveryDirection(speak)} ${who}. Each line is spoken only by the speaker labelled at its start, in that speaker's own voice, even when the line mentions the other person's name. Never read the labels aloud.${lang}`;
   }
-  return `Perform this as ${people[0]?.[0] ?? 'the host'} of a podcast, talking naturally to one listener: warm, engaged and conversational, varying pace and energy like a real storyteller, never like an announcer reading.${lang}`;
+  return `Perform this as ${people[0]?.[0] ?? 'the host'} of a podcast, talking naturally to one listener: warm, engaged and conversational, varying pace and energy like a real storyteller, never like an announcer reading. ${deliveryDirection(speak)}${lang}`;
 }
 
 /** The label Gemini knows each person in a conversation by (Speaker1, Speaker2). */
@@ -145,13 +159,13 @@ export function createGeminiTts(options: GeminiTtsOptions): TtsEngine & { synthe
     sampleRate: 24_000,
     handles: (voice: string) => voice.startsWith('gemini:') && GEMINI_VOICES.some((v) => v.key === voiceName(voice)),
     async synthesize(text: string, voice: string, speak?: SpeakOptions) {
-      const note = directorNote([{ speaker: 'the host' }], speak?.language);
+      const note = directorNote([{ speaker: 'the host' }], speak?.language, speak);
       return generate(`${note}\n\n${text}`, { voiceConfig: { prebuiltVoiceConfig: { voiceName: voiceName(voice) } } });
     },
     async synthesizeDialogue(lines: DialogueLine[], speak?: SpeakOptions) {
       const people = [...new Map(lines.map((l) => [l.speaker, l.voice])).entries()];
       if (people.length > 2) throw new Error('Gemini speaks at most two people in one request.');
-      const note = directorNote(lines, speak?.language);
+      const note = directorNote(lines, speak?.language, speak);
       if (people.length === 1) return generate(`${note}\n\n${lines.map((l) => l.text).join('\n')}`, { voiceConfig: { prebuiltVoiceConfig: { voiceName: voiceName(people[0]![1]) } } });
       const label = new Map(people.map(([speaker], i) => [speaker, speakerLabel(i)]));
       const transcript = lines.map((l) => `${label.get(l.speaker)}: ${l.text}`).join('\n');

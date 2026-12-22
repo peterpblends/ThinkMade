@@ -9,7 +9,12 @@ export default defineConfig({
   workers: 1,
   retries: process.env.CI ? 1 : 0,
   reporter: [['list']],
-  use: { baseURL: WEB, trace: 'retain-on-failure' },
+  use: {
+    baseURL: WEB,
+    trace: 'retain-on-failure',
+    // The install offer floats over the page; most tests start with it already dismissed (install.spec.ts tests it).
+    storageState: { cookies: [], origins: [{ origin: WEB, localStorage: [{ name: 'tm-install-dismissed', value: String(Date.now()) }] }] },
+  },
   projects: [
     { name: 'iphone', use: { ...devices['iPhone 14'] } },
     { name: 'pixel', use: { ...devices['Pixel 7'] } },

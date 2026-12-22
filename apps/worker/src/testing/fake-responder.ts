@@ -23,27 +23,37 @@ export function inputOf(messages: ChatMessage[]): Record<string, any> {
   return i >= 0 ? JSON.parse(text.slice(i + 6)) : {};
 }
 
-const SENTENCES = [
-  'Think about the last time a decision felt obvious and still turned out badly.',
-  'The useful question is what you gave up without noticing.',
-  'Here is how to spot it: look for the option nobody wrote down.',
-  'Imagine a small team choosing between two projects with the same budget.',
-  'The first step is to name the real alternative, not a straw man.',
-  'Then put a rough value on it, even if the number is uncertain.',
-  'Notice how the choice changes once the hidden cost is on the table.',
-  'That is the habit worth practising this week.',
-];
+// Scripted lines that never repeat a phrase, however long the script: every sentence carries made-up names that are
+// never used twice, placed so that any four words in a row include one, and the ordinary words come from lists long
+// enough that none is leaned on. The scripted podcast passes the strict repetition check the way a well-written one does.
+const OPENERS = 'Picture Consider Remember Notice Imagine Recall Watch Compare Follow Weigh Revisit Question Describe Sketch Contrast Examine Study'.split(' ');
+const WHO = 'nurses pilots founders editors teachers farmers bakers surveyors chemists rangers tailors auditors sailors painters mechanics brokers librarians dancers jewellers plumbers referees gardeners translators'.split(' ');
+const DOING = 'pricing delaying splitting testing ranking mapping trimming doubling pausing funding staffing declining bundling scaling piloting merging renaming automating shelving reviewing sequencing hedging forecasting budgeting drafting negotiating prototyping simplifying tracking'.split(' ');
+const WHAT = 'offers shipments bids orchards shifts roadmaps inventory leases backlogs hires suppliers renovations festivals routes licences grants contracts warehouses menus'.split(' ');
+const WHEN = 'yesterday overnight beforehand afterwards weekly monthly quarterly annually lately recently tomorrow eventually immediately gradually seasonally nightly'.split(' ');
+const SYLLABLES = 'ka ro mi tu ze la vo ni sa pe gu fi do ba re ko ly ma te wu'.split(' ');
 
 let sentenceCounter = 0;
-const ORDINALS = ['first', 'next', 'another', 'a further', 'one more', 'a final'];
-/** Distinct sentences (so the repetition check passes) of roughly `target` words. */
+/** A made-up name used only once: n written in syllables. */
+function coined(n: number): string {
+  let out = '';
+  let x = n + 400; // at least three syllables
+  do {
+    out += SYLLABLES[x % SYLLABLES.length];
+    x = Math.floor(x / SYLLABLES.length);
+  } while (x > 0);
+  return out;
+}
+/** Distinct, varied sentences (so the repetition check passes) of roughly `target` words. */
 function words(target: number): string {
   const out: string[] = [];
   let n = 0;
   while (n < target) {
     const k = sentenceCounter++;
-    const base = SENTENCES[k % SENTENCES.length]!.replace(/\.$/, '');
-    const s = `${base}, which is the ${ORDINALS[k % ORDINALS.length]} idea in thread ${Math.floor(k / SENTENCES.length) + 1}.`;
+    const pick = (list: string[], stride: number) => list[(k * stride) % list.length]!;
+    const name = (slot: number) => coined(k * 3 + slot);
+    const cap = (w: string) => w[0]!.toUpperCase() + w.slice(1);
+    const s = `${pick(OPENERS, 1)} ${pick(WHO, 7)} ${cap(name(0))} ${pick(DOING, 5)} ${cap(name(1))} ${pick(WHAT, 3)} ${cap(name(2))} ${pick(WHEN, 3)}.`;
     out.push(s);
     n += s.split(' ').length;
   }
@@ -106,6 +116,8 @@ export function fakeResponder(messages: ChatMessage[]): string {
         })),
       });
     case 'plan':
+      // The automatic quality editor (it runs on the plan stage's model).
+      if (inp.editorReview) return JSON.stringify(fakeEditor(inp));
       return JSON.stringify({
         episodes: (inp.episodes ?? []).map((e: { number: number; primaryModelSlug: string; sections: number }) => ({
           number: e.number,
@@ -160,6 +172,20 @@ export function fakeResponder(messages: ChatMessage[]): string {
     default:
       return '{}';
   }
+}
+
+/** The quality editor's plan; overridable by tests. */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any -- test fixture reads arbitrary stage input
+export let fakeEditor = (_inp: any): Record<string, unknown> => ({
+  assessment: 'The same phrases come back in every section and the examples repeat.',
+  rootCauses: ['Each section was written without knowing which examples the others used.'],
+  approach: 'rewrite_sections',
+  directives: ['Use each example once.', 'Never open a turn with "You know".'],
+  bannedPhrases: ['you know what'],
+  sections: [{ number: 1, problems: ['Repeats the opening example.'], instructions: 'Replace the repeated example with a new one.' }],
+});
+export function setFakeEditor(fn: typeof fakeEditor) {
+  fakeEditor = fn;
 }
 
 /** Overridable by tests that need a failing quality check. */

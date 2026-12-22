@@ -1,5 +1,4 @@
 import { Hono } from 'hono';
-import { streamSSE } from 'hono/streaming';
 import { z } from 'zod';
 import { LlmError, ProviderNotConfiguredError, type ChatMessage } from '@thinkmade/ai';
 import { EPISODE_COUNT_CHOICES, LANGUAGES, normaliseModes, PLANNER_INSTRUCTIONS, PODCAST_LENGTH_CHOICES, SPOKEN_COACH_INSTRUCTIONS, speaksLanguage, usableVoices, type AppSettings, naturalText, NATURAL_WRITING_RULE } from '@thinkmade/shared';
@@ -9,6 +8,7 @@ import { requireFeature } from '../middleware/feature';
 import { rateLimit } from '../middleware/rate-limit';
 import { requireVerified, type AppVariables } from '../middleware/session';
 import { requireTerms } from '../terms';
+import { streamLiveReply } from '../live-reply';
 
 const plannerBody = z.strictObject({
   /** The conversation so far, oldest first; the last message is the listener's newest. */
@@ -110,7 +110,8 @@ export function plannerRoutes(ctx: AppContext) {
       const allowed = choices(settings);
       const system = `STAGE: planner\n${PLANNER_INSTRUCTIONS}\n\n${NATURAL_WRITING_RULE}${parsed.data.spoken ? `\n\n${SPOKEN_COACH_INSTRUCTIONS}` : ''}\n\nchoices (JSON): ${JSON.stringify({ ...allowed, voiceAccents: ['american', 'british', 'latino', 'south-asian', 'east-asian'] })}\n\nThe Create form now (JSON): ${JSON.stringify(parsed.data.current)}`;
       const messages: ChatMessage[] = [{ role: 'system', content: system }, ...parsed.data.messages];
-      const options = { temperature: 0.6, maxTokens: 500, maxRateLimitWaitMs: 1500, firstTokenTimeoutMs: parsedSpoken(parsed.data) ? 4000 : 6000 };
+      // Reasoning models count their thinking against maxTokens: leave room for it, the reply and the settings line.
+      const options = { temperature: 0.6, maxTokens: 1500, maxRateLimitWaitMs: 1500, firstTokenTimeoutMs: parsedSpoken(parsed.data) ? 5000 : 8000, idleTimeoutMs: 12_000 };
       const failure = (err: unknown) => {
         if (err instanceof ProviderNotConfiguredError) return { status: 503 as const, body: { error: 'planner_unavailable', message: 'Planning by conversation is not configured on this server yet.' } };
         console.error('[planner] model call failed', err instanceof LlmError ? err.message : err);
@@ -127,33 +128,35 @@ export function plannerRoutes(ctx: AppContext) {
       };
 
       if (c.req.header('accept')?.includes('text/event-stream')) {
-        return streamSSE(c, async (stream) => {
-          const abort = new AbortController();
-          stream.onAbort(() => abort.abort());
-          let full = '';
-          let sent = 0;
-          try {
+        return streamLiveReply(c, {
+          failure: (err) => failure(err),
+          run: async ({ signal, delta, restart, attempt }) => {
+            let full = '';
+            let sent = 0;
             const llm = await ctx.llm('coach');
             const res = await llm.chat(messages, {
               ...options,
-              signal: abort.signal,
+              ...(attempt > 0 ? { tryResting: true, firstTokenTimeoutMs: 12_000 } : {}),
+              signal,
+              onRestart: () => {
+                full = '';
+                sent = 0;
+                restart();
+              },
               onToken: (piece) => {
                 full += piece;
                 // Hold back anything that could be the start of the settings line.
                 const at = full.indexOf(MARKER);
                 const upTo = at >= 0 ? at : Math.max(sent, full.length - MARKER.length);
                 if (upTo > sent) {
-                  const text = full.slice(sent, upTo);
+                  delta(full.slice(sent, upTo));
                   sent = upTo;
-                  void stream.writeSSE({ event: 'delta', data: JSON.stringify({ text }) });
                 }
               },
             });
-            await stream.writeSSE({ event: 'done', data: JSON.stringify(await result(res.content, res.usage.promptTokens + res.usage.completionTokens)) });
-          } catch (err) {
-            if (abort.signal.aborted) return;
-            await stream.writeSSE({ event: 'error', data: JSON.stringify(failure(err).body) });
-          }
+            if (!res.content.trim()) throw new LlmError('The planner returned an empty reply');
+            return result(res.content, res.usage.promptTokens + res.usage.completionTokens);
+          },
         });
       }
       try {

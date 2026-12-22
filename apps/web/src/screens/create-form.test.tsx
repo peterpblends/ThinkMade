@@ -386,6 +386,30 @@ describe('planning a podcast by conversation', () => {
     vi.unstubAllGlobals();
   });
 
+  it('offers Try again when the planner could not answer, and asks again without sending the message twice', async () => {
+    const bodies: Array<{ messages: unknown[] }> = [];
+    const replies = [
+      new Response(JSON.stringify({ error: 'planner_busy', message: 'The planner could not answer just now. Please try again.' }), { status: 400, headers: { 'content-type': 'application/json' } }),
+      new Response(JSON.stringify({ reply: 'Who is it for?', settings: {} }), { status: 200, headers: { 'content-type': 'application/json' } }),
+    ];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (_url: string, init: RequestInit) => {
+        bodies.push(JSON.parse(String(init.body)));
+        return replies.shift()!;
+      }),
+    );
+    render(<CreateForm defaults={defaults} onCreate={vi.fn()} />);
+    await userEvent.type(screen.getByRole('textbox', { name: /your topic/i }), 'Better meetings');
+    await userEvent.click(screen.getByRole('button', { name: /plan it with me/i }));
+    await userEvent.click(await screen.findByRole('button', { name: 'Try again' }));
+    await screen.findByText('Who is it for?');
+    expect(bodies).toHaveLength(2);
+    expect(bodies[1]!.messages).toEqual([{ role: 'user', content: 'Better meetings' }]);
+    expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull();
+    vi.unstubAllGlobals();
+  });
+
   it('is hidden while switched off', () => {
     render(<CreateForm defaults={defaults} onCreate={vi.fn()} features={{ planner: false }} />);
     expect(screen.queryByRole('button', { name: /plan it with me/i })).toBeNull();

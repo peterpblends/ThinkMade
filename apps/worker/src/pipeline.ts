@@ -23,7 +23,9 @@ import { voiceTranslation } from './translate';
 import { input, PLAN_TASK, RESEARCH_TASK, SCRIPT_TASK, SELECT_MODELS_TASK, stageSystem, UNDERSTAND_TASK } from './prompts';
 import type { ClaimedJob } from './queue';
 import { analyseUploads, type MediaAnalysis } from './media';
-import { aggregateJudgements, CRITERIA_LABELS, failingCriteria, judgementSchema, judgeWindows, fixSpeakers, repairScript, scriptChecks, swappedSpeakers, uncastLines, wrongIdentities, VALIDATE_TASK, type EpisodeFormat, type Judgement } from './quality';
+import { aggregateJudgements, CRITERIA_LABELS, failingCriteria, judgementSchema, judgeWindows, fixSpeakers, repairScript, scriptChecks, swappedSpeakers, uncastLines, wrongIdentities, VALIDATE_TASK, type CheckProblem, type EpisodeFormat, type Judgement } from './quality';
+import { draftScore, editorPlanSchema, finalDecision, mergeDirectives, QUALITY_AGENT_TASK, scriptForEditor, type EditorDirectives } from './quality-agent';
+import { repetitionNotes, repetitionReport, type RepetitionReport } from './repetition';
 import { extendLease, requeueJob } from './queue';
 import {
   modelSelectionSchema,
@@ -71,10 +73,18 @@ interface ScriptState {
     reviews?: number;
     /** Language-model tokens spent on this episode (drafts, reviews, rewrites). */
     tokens?: number;
+    /** Rounds the automatic quality editor has run on this episode. */
+    agentRounds?: number;
+    /** The editor's standing instructions for every section the writer writes. */
+    editor?: EditorDirectives;
+    /** The best draft reviewed so far, kept in case no draft fully passes. */
+    best?: { sections: Array<{ segments: Array<{ speaker: 'A' | 'B' | 'C' | 'D'; text: string }>; summary: string }>; score: number; scores: Judgement['scores']; checks: CheckProblem[]; repetition: RepetitionReport };
   };
 }
 
 export interface JobState {
+  /** Resumed once so the automatic quality editor could take over episodes held for a person. */
+  editorResumed?: boolean;
   /** Episodes this job made, and whether the listener was told the first one is ready (per job: copied state belongs to another). */
   readyNotices?: { job: string; made: number[]; first?: boolean };
   media?: { analyses: MediaAnalysis[]; notes: string[] };
@@ -968,6 +978,8 @@ export async function runJob(job: ClaimedJob, deps: WorkerDeps): Promise<'succee
     const episodes = await db.select().from(schema.episode).where(eq(schema.episode.seriesId, seriesId));
     let audioSeconds = 0;
     let held = 0;
+    /** Episodes the automatic quality editor couldn't bring to standard (not recorded; the listener can make them again). */
+    let unfit = 0;
     // Episodes a reviewer rejected are off the series: they are neither written again nor reported as failures.
     // (Before the "rejected" status, a rejection left the episode "failed" with a human check.)
     const humanRejected = new Set(
@@ -982,12 +994,15 @@ export async function runJob(job: ClaimedJob, deps: WorkerDeps): Promise<'succee
     for (const planned of state.plan.episodes) {
       const row = episodes.find((e) => e.number === planned.number)!;
       if (row.status === 'ready' || isRejected(row)) continue;
-      if (row.status === 'needs_review') {
+      // Held for a person: stays held, unless the automatic quality editor is on, which takes it from its draft.
+      const fromHold = row.status === 'needs_review';
+      if (fromHold && options.qualityAgent !== true) {
         held++;
         continue;
       }
-      const result = await writeAndVoiceEpisode(planned, row.id, row.speakerFormat as EpisodeFormat, (row.hosts ?? []) as Host[]);
+      const result = await writeAndVoiceEpisode(planned, row.id, row.speakerFormat as EpisodeFormat, (row.hosts ?? []) as Host[], fromHold);
       if (result === 'needs_review') held++;
+      if (result === 'failed') unfit++;
       if (result === 'ready') {
         const notices = noticesForJob();
         notices.made.push(planned.number);
@@ -1022,7 +1037,7 @@ export async function runJob(job: ClaimedJob, deps: WorkerDeps): Promise<'succee
     }
 
     const kept = state.plan.episodes.filter((p) => !isRejected(episodes.find((e) => e.number === p.number)!)).length;
-    if (held > 0 || kept === 0) {
+    if (held > 0 || unfit > 0 || kept === 0) {
       let notified = false;
       if (held > 0 && deps.notifyAdmins) {
         notified = await deps
@@ -1032,15 +1047,18 @@ export async function runJob(job: ClaimedJob, deps: WorkerDeps): Promise<'succee
           )
           .catch(() => false);
       }
-      const all = held === kept;
+      const missing = held + unfit;
+      const all = missing === kept;
+      const team = notified ? ' Our team has been notified.' : '';
+      const again = unfit > 0 ? ' You can make them again from the podcast page.' : '';
       const message = all
-        ? `Your podcasts did not pass our quality review, so we did not record them.${notified ? ' Our team has been notified.' : ''} Please try rephrasing your question.`
-        : `${held} episode${held > 1 ? 's' : ''} did not pass our quality review and ${held > 1 ? 'were' : 'was'} not recorded.${notified ? ' Our team has been notified.' : ''} The rest are ready.`;
+        ? `Your podcasts did not pass our quality review, so we did not record them.${team}${unfit > 0 ? again : ' Please try rephrasing your question.'}`
+        : `${missing} episode${missing > 1 ? 's' : ''} did not pass our quality review and ${missing > 1 ? 'were' : 'was'} not recorded.${team}${again} The rest are ready.`;
       await db.insert(schema.usageMetric).values({ metric: 'llm_tokens', value: state.tokens ?? 0, userId: job.user_id, jobId: job.id });
       return await finalise('failed', message);
     }
 
-    async function writeAndVoiceEpisode(ep: PlannedEpisode, episodeId: string, format: EpisodeFormat, episodeHosts: Host[]): Promise<'ready' | 'needs_review'> {
+    async function writeAndVoiceEpisode(ep: PlannedEpisode, episodeId: string, format: EpisodeFormat, episodeHosts: Host[], fromHold = false): Promise<'ready' | 'needs_review' | 'failed'> {
       // Voices are checked and locked before a word is written: a series host keeps the series' voice in every
       // episode, every voice matches its host's gender (and name), and no two hosts share one.
       const locked = episodeHosts.map((h) => {
@@ -1094,7 +1112,13 @@ export async function runJob(job: ClaimedJob, deps: WorkerDeps): Promise<'succee
       // Out of budget: this episode's own allowance, or the series' cap. The series' cap (an administrator's
       // setting) never leaves later episodes less than their own share.
       const seriesCap = Math.max(options.maxTokens ?? 0, 100_000 + (state.plan?.episodes.length ?? 1) * allowance);
-      const outOfBudget = () => (progress.tokens ?? 0) >= allowance || state.tokens! >= seriesCap;
+      // Each round of the automatic quality editor brings another episode's allowance with it.
+      const outOfBudget = () => {
+        const extra = (progress.agentRounds ?? 0) * allowance;
+        return (progress.tokens ?? 0) >= allowance + extra || state.tokens! >= seriesCap + extra;
+      };
+      const agentOn = options.qualityAgent === true;
+      const agentRoundsAllowed = 2;
       /** Openings, sign-offs and repeated sentences in the wrong place are taken out (see repairScript). */
       const repair = () => {
         // A section written with two people's lines the wrong way round is swapped back first (each section is
@@ -1144,6 +1168,7 @@ export async function runJob(job: ClaimedJob, deps: WorkerDeps): Promise<'succee
             listenerObjective: state.understanding!.objective,
             ...(revision ? { revision: { instruction: 'Rewrite this section to fix the reviewer\'s problems. Keep what works.', reviewerNotes: revision.notes, problems: revision.problems, previousText: revision.previous } } : {}),
             ...(!revision && progress.issues?.length ? { qualityIssues: progress.issues } : {}),
+            ...(progress.editor ? { editorReview: progress.editor } : {}),
             ...(castIssues.length ? { castProblems: castIssues } : {}),
           }, scriptSectionSchema, 6000),
           ep.number,
@@ -1178,6 +1203,7 @@ export async function runJob(job: ClaimedJob, deps: WorkerDeps): Promise<'succee
               isLastSection: i === ep.sections.length - 1,
               earlierSections: [...progress.sections.slice(0, i).map((d) => d.summary), section.summary].filter(Boolean),
               continueFrom: tail,
+              ...(progress.editor ? { editorReview: progress.editor } : {}),
               wordsNeeded: perSection - words,
               targetWords: perSection - words,
             }, scriptSectionSchema, 6000),
@@ -1210,6 +1236,100 @@ export async function runJob(job: ClaimedJob, deps: WorkerDeps): Promise<'succee
       // is replaced by a fresh one, told what went wrong, up to maxRegenerations times; only then is the
       // episode held for a person to review.
       const maxRegenerations = quality.maxRegenerations ?? 2;
+      /** The other finished episodes of this podcast, to catch lines this one repeats from them. */
+      let earlier: string[] | null = null;
+      const earlierTranscripts = async () =>
+        (earlier ??= (await db.select({ t: schema.episode.transcript, id: schema.episode.id }).from(schema.episode).where(and(eq(schema.episode.seriesId, seriesId!), eq(schema.episode.status, 'ready'))))
+          .filter((r) => r.id !== episodeId && !!r.t)
+          .map((r) => r.t!));
+      /** What the episode is about, which it may name as often as it needs to. */
+      const keyTerms = [ep.title, state.understanding?.seriesTitle ?? '', ep.book ?? '', anchorBook?.title ?? '', ...[ep.primaryModelSlug, ...(ep.supportingModelSlugs ?? [])].map((slug) => state.models?.find((m) => m.slug === slug)?.name ?? slug.replace(/-/g, ' '))].filter(Boolean);
+      type Verdict = { passed: boolean; agg: Judgement; checks: CheckProblem[]; notes: string[]; repetition: RepetitionReport | null };
+
+      /**
+       * The automatic quality editor (when switched on), in place of holding the episode for a person: it reads
+       * the whole script with the podcast's context and every finding, works out why the drafts keep failing,
+       * and has the episode rewritten with its instructions. After its last round the best draft is recorded if
+       * it is close to the standard; otherwise the episode is marked as not made.
+       */
+      const qualityEditor = async (verdict: Verdict): Promise<'rewritten' | 'record' | 'failed'> => {
+        const repetition = verdict.repetition ?? repetitionReport(progress.sections.map((d) => d.segments), { hostNames: hosts.map((h) => h.name), earlierEpisodes: await earlierTranscripts(), keyTerms });
+        if ((progress.agentRounds ?? 0) >= agentRoundsAllowed) {
+          const best = progress.best;
+          const decision = best ? finalDecision(best, quality.minScore) : { record: false, reason: 'No draft came close to the standard.' };
+          progress.reviews = (progress.reviews ?? 0) + 1;
+          await db
+            .insert(schema.episodeQualityCheck)
+            .values({ episodeId, revision: progress.reviews, passed: decision.record ? 1 : 0, scores: best?.scores ?? verdict.agg.scores, notes: [`Quality editor's decision: ${decision.reason}`], checkedBy: 'agent' })
+            .onConflictDoNothing();
+          log(decision.record ? 'quality editor recorded the best draft' : 'quality editor could not bring the episode to standard', { jobId: job.id, episode: ep.number, reason: decision.reason, bestScore: best?.score });
+          if (decision.record && best) {
+            progress.sections = best.sections;
+            await saveState(db, job.id, state);
+            return 'record';
+          }
+          await saveState(db, job.id, state);
+          await db.update(schema.episode).set({ status: 'failed', script: progress.sections.flatMap((d) => d.segments) }).where(eq(schema.episode.id, episodeId));
+          return 'failed';
+        }
+        const round = (progress.agentRounds ?? 0) + 1;
+        const done = progress.sections;
+        const limit = (await deps.llm('plan')).requestTokenLimit;
+        const maxWords = limit ? Math.max(1200, Math.floor((limit - 3800) / 1.4)) : 7000;
+        const plan = await runner.run(
+          'validate',
+          () =>
+            chat('plan', QUALITY_AGENT_TASK, {
+              editorReview: true,
+              podcast: {
+                title: state.understanding!.seriesTitle,
+                listenerObjective: state.understanding!.objective,
+                otherEpisodes: state.plan!.episodes.filter((e) => e.number !== ep.number).map((e) => ({ number: e.number, title: e.title, keyTakeaways: e.keyTakeaways })),
+              },
+              episode: { number: ep.number, title: ep.title, learningObjective: ep.learningObjective, outcomes: ep.outcomes, keyTakeaways: ep.keyTakeaways, examples: ep.examples, hook: ep.hook, throughline: ep.throughline, sections: ep.sections },
+              show,
+              showFormat,
+              format,
+              hosts: hostsForPrompt(hosts),
+              ...listener,
+              ...(anchorBook ? { book: anchorBook } : {}),
+              targetWords: totalWords,
+              review: { scores: verdict.agg.scores, minimumScore: quality.minScore, problems: verdict.notes.slice(0, 30), revisionNotes: verdict.agg.revisionNotes },
+              automaticChecks: verdict.checks.map((c) => `${c.section ? `Section ${c.section}: ` : ''}${c.message}`),
+              repetition: repetitionNotes(repetition, 20),
+              earlierEditorDirectives: progress.editor?.directives ?? [],
+              draftsSoFar: (progress.regenerations ?? 0) + 1,
+              script: scriptForEditor(done.map((d, i) => ({ heading: ep.sections[i]?.heading ?? `Section ${i + 1}`, segments: d.segments })), maxWords, nameFor),
+            }, editorPlanSchema, 3000),
+          ep.number,
+          `quality editor, round ${round}`,
+        );
+        progress.agentRounds = round;
+        progress.editor = mergeDirectives(progress.editor, plan, repetition);
+        progress.reviews = (progress.reviews ?? 0) + 1;
+        await db
+          .insert(schema.episodeQualityCheck)
+          .values({ episodeId, revision: progress.reviews, passed: 0, scores: verdict.agg.scores, notes: [`Quality editor (round ${round}, ${plan.approach === 'redraft' ? 'fresh draft' : 'rewrite'}): ${plan.assessment}`, ...plan.rootCauses.map((r) => `Cause: ${r}`), ...plan.directives.map((d) => `Directive: ${d}`)].slice(0, 40), checkedBy: 'agent' })
+          .onConflictDoNothing();
+        await saveState(db, job.id, state);
+        log('quality editor rewriting the episode', { jobId: job.id, episode: ep.number, round, approach: plan.approach, directives: plan.directives.length, banned: progress.editor.bannedPhrases.length });
+        const targets = [...new Set(plan.sections.map((x) => x.number))].filter((n) => n >= 1 && n <= ep.sections.length).sort((a, b) => a - b);
+        if (plan.approach === 'redraft' || targets.length === 0 || done.length < ep.sections.length) {
+          progress.sections = [];
+          for (let i = 0; i < ep.sections.length; i++) await writeSection(i);
+        } else {
+          for (const n of targets) {
+            const sec = plan.sections.find((x) => x.number === n)!;
+            await writeSection(n - 1, { notes: sec.instructions || plan.assessment, problems: [...sec.problems, ...plan.directives].slice(0, 20), previous: done[n - 1]!.segments.map((x) => x.text).join(' ').slice(0, 6000) });
+          }
+        }
+        return 'rewritten';
+      };
+
+      // An episode that was held for a person before the editor was switched on has already been through every
+      // rewrite and fresh draft: if its draft still fails review, it goes straight to the editor.
+      let straightToEditor = fromHold && agentOn && progress.sections.length > 0;
+      if (straightToEditor) progress.regenerations = Math.max(progress.regenerations ?? 0, maxRegenerations);
       for (let revision = 1; !humanApproval; revision++) {
         await fixSwappedSpeakers();
         const done = progress.sections;
@@ -1240,30 +1360,48 @@ export async function runJob(job: ClaimedJob, deps: WorkerDeps): Promise<'succee
           }
           const agg = aggregateJudgements(judgements);
           const failing = failingCriteria(agg.scores, quality.minScore);
-          const passed = failing.length === 0 && checks.length === 0;
-          const notes = [...failing.map((c) => `Below standard: ${CRITERIA_LABELS[c]}.`), ...checks.map((c) => c.message), ...agg.problems];
+          // With the quality editor on, repetition is judged strictly too: repeated phrases, sentences, verbal tics,
+          // overused words and lines lifted from earlier episodes all send the script back.
+          const repetition = agentOn ? repetitionReport(sections, { hostNames: hosts.map((h) => h.name), earlierEpisodes: await earlierTranscripts(), keyTerms }) : null;
+          const passed = failing.length === 0 && checks.length === 0 && !repetition?.failed;
+          const notes = [...failing.map((c) => `Below standard: ${CRITERIA_LABELS[c]}.`), ...checks.map((c) => c.message), ...(repetition?.failed ? repetitionNotes(repetition, 8) : []), ...agg.problems];
           await db
             .insert(schema.episodeQualityCheck)
             .values({ episodeId, revision: reviewNumber, passed: passed ? 1 : 0, scores: agg.scores, notes, checkedBy: 'auto' })
             .onConflictDoUpdate({ target: [schema.episodeQualityCheck.episodeId, schema.episodeQualityCheck.revision], set: { passed: passed ? 1 : 0, scores: agg.scores, notes } });
-          return { passed, agg, checks, notes };
+          return { passed, agg, checks, notes, repetition } satisfies Verdict;
         }, ep.number, `review ${reviewNumber}`);
         progress.reviews = reviewNumber;
+        if (agentOn && verdict.repetition) {
+          const score = draftScore(verdict.agg.scores, verdict.checks, verdict.repetition);
+          if (!progress.best || score > progress.best.score) progress.best = { sections: structuredClone(done), score, scores: verdict.agg.scores, checks: verdict.checks, repetition: verdict.repetition };
+        }
         await saveState(db, job.id, state);
         if (verdict.passed) break;
         if (outOfBudget()) {
           // No more polishing: a script that passes the automatic checks (length, no stage directions, every
           // host speaking…) is recorded; one that doesn't is held for a person. The rest of the series goes on.
-          if (verdict.checks.length === 0) {
+          if (verdict.checks.length === 0 && !verdict.repetition?.failed) {
             log('episode recorded at its budget', { jobId: job.id, episode: ep.number, tokens: progress.tokens, notes: verdict.notes.slice(0, 5) });
             break;
+          }
+          if (agentOn) {
+            const next = await qualityEditor(verdict);
+            if (next === 'record') break;
+            if (next === 'failed') {
+              spendingOn = null;
+              return 'failed';
+            }
+            revision = 0;
+            continue;
           }
           await db.update(schema.episode).set({ status: 'needs_review', script: done.flatMap((d) => d.segments) }).where(eq(schema.episode.id, episodeId));
           log('episode held for review at its budget', { jobId: job.id, episode: ep.number, tokens: progress.tokens });
           spendingOn = null;
           return 'needs_review';
         }
-        if (revision > quality.maxRevisions) {
+        if (revision > quality.maxRevisions || straightToEditor) {
+          straightToEditor = false;
           if ((progress.regenerations ?? 0) < maxRegenerations) {
             // Start the episode again from a blank page, carrying what every failed draft was marked down for.
             progress.issues = [...new Set([...(progress.issues ?? []), ...verdict.notes, ...(verdict.agg.revisionNotes ? [verdict.agg.revisionNotes] : [])])].slice(-20);
@@ -1272,6 +1410,16 @@ export async function runJob(job: ClaimedJob, deps: WorkerDeps): Promise<'succee
             await saveState(db, job.id, state);
             log('episode redrafted after failing review', { jobId: job.id, episode: ep.number, draft: progress.regenerations + 1, issues: progress.issues.length });
             for (let i = 0; i < ep.sections.length; i++) await writeSection(i);
+            revision = 0;
+            continue;
+          }
+          if (agentOn) {
+            const next = await qualityEditor(verdict);
+            if (next === 'record') break;
+            if (next === 'failed') {
+              spendingOn = null;
+              return 'failed';
+            }
             revision = 0;
             continue;
           }

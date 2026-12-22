@@ -1,3 +1,4 @@
+import { speakNumbers } from './numbers';
 /**
  * Turns a script line into text a speech engine reads naturally: no markdown or bracketed directions,
  * symbols and common abbreviations spelled out, and dashes turned into the pauses a speaker would make.
@@ -26,13 +27,18 @@ export function toSpeechText(text: string, language = 'en', opts: { keepCues?: b
           .replace(/\bvs\.?(?=\s)/gi, 'versus')
           .replace(/(\d)\s*%/g, '$1 percent')
           .replace(/\s&\s/g, ' and ')
+          // Numbers as a person says them ("nineteen seventy-five", "four point five million dollars").
+          .split(/(\u0001\d+\u0002)/)
+          .map((part) => (part.startsWith('\u0001') ? part : speakNumbers(part)))
+          .join('')
       : cleaned;
   return (
     words
-      // A dash or ellipsis is a breath, which most engines read best as a comma.
-      .replace(/\s*[—–]\s*/g, ', ')
-      .replace(/\s+-\s+/g, ', ')
-      .replace(/\.{3,}|…/g, ', ')
+      // A dash or ellipsis is a breath. Most engines read it best as a comma; a conversation engine (one that performs
+      // cues) performs a broken-off thought or trailing pause itself, so there they stay ("It's not that— well...").
+      .replace(/\s*[—–]\s*/g, opts.keepCues ? '\u0003 ' : ', ')
+      .replace(/\s+-\s+/g, opts.keepCues ? '\u0003 ' : ', ')
+      .replace(/\.{3,}|…/g, opts.keepCues ? '\u0004 ' : ', ')
       // Tidy what the replacements leave behind.
       .replace(/,\s*([,.!?])/g, '$1')
       .replace(/\s+([,.!?;:])/g, '$1')
@@ -40,5 +46,9 @@ export function toSpeechText(text: string, language = 'en', opts: { keepCues?: b
       .replace(/\s+/g, ' ')
       .trim()
       .replace(/\u0001(\d+)\u0002/g, (_m, i: string) => `[${cues[Number(i)]}]`)
+      .replace(/\u0003\s*/g, '— ')
+      .replace(/\u0004\s*/g, '... ')
+      .replace(/^(?:— |\.\.\. )+/, '')
+      .trim()
   );
 }

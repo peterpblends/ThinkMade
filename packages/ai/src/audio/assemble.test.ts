@@ -200,14 +200,16 @@ describe('joining lines', () => {
 describe('natural voices: performed as a conversation', () => {
   it('speaks two people in takes of a minute or so, never across a section, and passes speaker names', async () => {
     const takes: Array<Array<{ speaker: string; voice: string; text: string }>> = [];
+    const options: SpeakOptions[] = [];
     const tone = createToneTts();
     const tts: TtsEngine = {
       name: 'fake-gemini',
       sampleRate: RATE,
       handles: (v) => v.startsWith('gemini:'),
       synthesize: () => Promise.reject(new Error('should speak as a conversation')),
-      async synthesizeDialogue(lines) {
+      async synthesizeDialogue(lines, speak) {
         takes.push(lines);
+        options.push(speak ?? {});
         return tone.synthesize(lines.map((l) => l.text).join(' '), 'af_heart');
       },
     };
@@ -220,9 +222,11 @@ describe('natural voices: performed as a conversation', () => {
     ];
     const progress: number[] = [];
     const out = join(dir, 'convo.mp3');
-    const result = await assembleEpisode({ turns, tts, outFile: out, workDir: dir, onProgress: (d) => void progress.push(d) });
+    const result = await assembleEpisode({ turns, tts, outFile: out, workDir: dir, pacing: 'relaxed', expressiveness: 'expressive', onProgress: (d) => void progress.push(d) });
     expect(statSync(out).size).toBeGreaterThan(1000);
     expect(takes.length).toBeGreaterThanOrEqual(3);
+    // The podcast's pace and expressiveness reach the engine as delivery direction.
+    expect(options.every((o) => o.speed === 0.96 && o.expressiveness === 0.75)).toBe(true);
     for (const t of takes) expect(t.map((l) => l.text).join('').length).toBeLessThanOrEqual(MAX_TAKE_CHARS + long.length);
     // The section's first line starts a take of its own.
     expect(takes.at(-1)!.map((l) => l.text)).toEqual(['New section.']);

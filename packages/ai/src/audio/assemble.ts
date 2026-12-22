@@ -446,9 +446,15 @@ async function speakAsConversation(
   }
   let speech = 0;
   const takes = conversationTakes(opts.turns);
+  const random = seededRandom(hashString(opts.turns.map((t) => t.text).join('|')));
+  // The podcast's pace and expressiveness, which a conversation engine takes as direction.
+  const delivery: SpeakOptions = { speed: SPEED[opts.pacing ?? 'natural'], expressiveness: EXPRESSION[opts.expressiveness ?? 'natural'] };
+  /** The pause before a turn, the way people talk (as when speaking line by line). */
+  const gapBefore = (prev: { text: string; voice: string }, next: { text: string; voice: string }, sectionBreak: boolean) =>
+    pauseBefore({ text: prev.text, sameSpeaker: prev.voice === next.voice, midSentence: !/[.!?…]["”')\]]*\s*$/.test(prev.text) }, { words: countWords(next.text), sectionBreak }, random);
   for (let k = 0; k < takes.length; k++) {
     const take = takes[k]!;
-    if (k > 0) await write(silence(take.sectionBreak ? 900 : 260));
+    if (k > 0) await write(silence(gapBefore(takes[k - 1]!.turns.at(-1)!, take.turns[0]!, !!take.sectionBreak)));
     const lines = take.turns
       .map((t) => ({
         speaker: labels.get(t.voice)!,
@@ -457,15 +463,15 @@ async function speakAsConversation(
       }))
       .filter((l) => l.text);
     const words = lines.reduce((n, l) => n + countWords(l.text.replace(/\[[^\]]*\]/g, '')), 0);
-    const key = `take-${createHash('sha256').update(JSON.stringify([opts.tts.name, opts.language ?? 'en', lines])).digest('hex').slice(0, 40)}`;
+    const key = `take-${createHash('sha256').update(JSON.stringify([opts.tts.name, opts.language ?? 'en', lines, delivery])).digest('hex').slice(0, 40)}`;
     const cached = await opts.takeCache?.get(key).catch(() => null);
     let best: { samples: Float32Array; problem: string | null } | null = cached ? { samples: cached, problem: null } : null;
     for (let attempt = 0; attempt < 2 && !cached; attempt++) {
       opts.signal?.throwIfAborted();
-      const audio = await opts.tts.synthesizeDialogue!(
-        lines,
-        opts.language && opts.language !== 'en' ? { language: opts.language } : {},
-      );
+      const audio = await opts.tts.synthesizeDialogue!(lines, {
+        ...delivery,
+        ...(opts.language && opts.language !== 'en' ? { language: opts.language } : {}),
+      });
       if (audio.sampleRate !== rate)
         throw new Error(`TTS returned ${audio.sampleRate} Hz, expected ${rate} Hz`);
       const trimmed = trimSilence(audio.samples, rate);
@@ -483,7 +489,7 @@ async function speakAsConversation(
         const turn = take.turns[n]!;
         const text = toSpeechText(turn.text, opts.language);
         if (!text) continue;
-        if (n > 0) await write(silence(260));
+        if (n > 0) await write(silence(gapBefore(take.turns[n - 1]!, turn, false)));
         const samples = await speak(text, turn.voice);
         speech += samples.length;
         await write(samples);

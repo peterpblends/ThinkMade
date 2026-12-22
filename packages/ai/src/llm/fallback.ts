@@ -4,7 +4,7 @@ import { LlmError, type ChatMessage, type ChatOptions, type LlmClient } from './
  * Models that are resting: out of allowance until their limit resets, or missing (not found) for an hour.
  * Shared across requests in a process, so a worker doesn't spend a request on a model it knows can't answer.
  */
-const resting = new Map<string, number>();
+const resting = new Map<string, { until: number; missing: boolean }>();
 const key = (c: LlmClient) => `${c.provider}|${c.model}`;
 
 /** Forgets every resting model (tests, and an administrator's "test" of a model). */
@@ -40,7 +40,8 @@ export function createFallbackLlm(clients: LlmClient[], log: (message: string) =
     async chat(messages: ChatMessage[], options?: ChatOptions) {
       const errors: unknown[] = [];
       for (const [i, client] of clients.entries()) {
-        const until = resting.get(key(client)) ?? 0;
+        const prior = resting.get(key(client));
+        const until = prior && (prior.missing || !options?.tryResting) ? prior.until : 0;
         if (until > now()) {
           errors.push(new LlmError(`${client.provider}/${client.model} is resting after reaching its limit`, 429, until - now()));
           continue;
@@ -55,11 +56,17 @@ export function createFallbackLlm(clients: LlmClient[], log: (message: string) =
           return res;
         } catch (err) {
           errors.push(err);
-          if (options?.signal?.aborted || streamed) throw err;
+          if (options?.signal?.aborted) throw err;
+          // A reply that broke off partway starts again with the next model, if the caller can show that.
+          if (streamed && !options?.onRestart) throw err;
           const rest = restFor(err);
           if (rest) {
-            resting.set(key(client), now() + rest);
+            resting.set(key(client), { until: now() + rest, missing: rest >= 3_600_000 });
             log(`[llm] ${client.provider}/${client.model} rests for ${Math.round(rest / 60_000)} min: ${err instanceof Error ? err.message.slice(0, 120) : String(err)}`);
+          }
+          if (streamed) {
+            log(`[llm] ${client.provider}/${client.model} broke off partway; starting the reply again with the next model`);
+            options!.onRestart!();
           }
         }
       }

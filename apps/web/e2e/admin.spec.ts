@@ -46,6 +46,8 @@ test('the activity report shows what was generated and rated', async ({ page }) 
   const origin = new URL(page.url()).origin;
   expect((await page.request.put(`/api/ratings/${series.episodes[0]!.id}`, { data: { stars: 5 }, headers: { origin } })).ok()).toBe(true);
 
+  // No color transitions, so the accessibility check below measures settled colors, not a tab mid-fade.
+  await page.emulateMedia({ reducedMotion: 'reduce' });
   await page.goto('/admin');
   await page.getByRole('link', { name: 'Activity', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Activity report' })).toBeVisible();

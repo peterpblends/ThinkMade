@@ -131,57 +131,133 @@ export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
   }
 }
 
+export interface StreamOptions {
+  /** Further tries when a reply doesn't arrive (no connection, cut off, the server stopped, no model answered). */
+  retries?: number;
+  /** Gives up on a connection that has sent nothing for this long (ms); the server says it is working every few seconds. */
+  idleMs?: number;
+  /** Called before each further try, so the screen can say it is still working. */
+  onRetry?: (attempt: number) => void;
+  /** For tests: how to wait between tries. */
+  sleep?: (ms: number) => Promise<void>;
+}
+
+const STREAM_RETRY_DELAYS_MS = [800, 2500, 5000];
+const STREAM_IDLE_MS = 25_000;
+
+/** A reply worth asking for again: nothing reached the app, it was cut off, or the server couldn't answer this time. */
+function retryableStreamError(err: unknown): boolean {
+  if (isNetworkError(err)) return true;
+  if (!(err instanceof ApiError)) return false;
+  // Switched off or not set up: asking again won't help.
+  if (/_unavailable$|^feature_off$/.test(err.code)) return false;
+  return err.status >= 500 || err.status === 408 || err.status === 429;
+}
+
 /**
  * POSTs JSON and reads a streamed reply (server-sent events): `onText` gets the reply so far as each piece
  * arrives; resolves with the final "done" event's data. Falls back to a plain JSON reply.
+ *
+ * A reply someone is waiting for always ends in an answer or an error, never silence: a connection that goes
+ * quiet is dropped, and a reply that didn't arrive is asked for again (the text shown so far is cleared).
  */
-export async function streamApi<T>(path: string, body: unknown, onText: (soFar: string) => void, signal?: AbortSignal): Promise<T> {
-  const res = await fetch(path, {
-    method: 'POST',
-    headers: { 'content-type': 'application/json', accept: 'text/event-stream' },
-    body: JSON.stringify(body),
-    credentials: 'same-origin',
-    ...(signal ? { signal } : {}),
-  });
-  if (!res.ok || !res.headers.get('content-type')?.includes('text/event-stream') || !res.body) {
-    const text = await res.text();
-    const data = parseBody(text, res.ok);
-    if (!res.ok) throw new ApiError(res.status, (data as { error?: string } | null)?.error ?? 'request_failed', data);
-    return data as T;
-  }
-  const reader = res.body.getReader();
-  const decoder = new TextDecoder();
-  let buffer = '';
-  let soFar = '';
-  let result: T | undefined;
-  const handle = (block: string) => {
-    let event = 'message';
-    let data = '';
-    for (const line of block.split('\n')) {
-      if (line.startsWith('event:')) event = line.slice(6).trim();
-      else if (line.startsWith('data:')) data += line.slice(5).replace(/^ /, '');
+export async function streamApi<T>(path: string, body: unknown, onText: (soFar: string) => void, signal?: AbortSignal, opts: StreamOptions = {}): Promise<T> {
+  const retries = opts.retries ?? 2;
+  const sleep = opts.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await streamOnce<T>(path, body, onText, signal, opts.idleMs ?? STREAM_IDLE_MS);
+    } catch (err) {
+      if (signal?.aborted || attempt >= retries || !retryableStreamError(err)) throw err;
+      onText('');
+      opts.onRetry?.(attempt + 1);
+      await sleep(STREAM_RETRY_DELAYS_MS[attempt] ?? 5000);
+      signal?.throwIfAborted();
     }
-    if (!data) return;
-    const parsed = JSON.parse(data) as { text?: string; error?: string };
-    if (event === 'delta' && parsed.text) {
-      soFar += parsed.text;
-      onText(soFar);
-    } else if (event === 'done') result = parsed as T;
-    else if (event === 'error') throw new ApiError(502, parsed.error ?? 'request_failed', parsed);
+  }
+}
+
+async function streamOnce<T>(path: string, body: unknown, onText: (soFar: string) => void, signal: AbortSignal | undefined, idleMs: number): Promise<T> {
+  // Dropped when the connection goes quiet, as well as when the caller cancels.
+  const quiet = new AbortController();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const heard = () => {
+    clearTimeout(timer);
+    timer = setTimeout(() => quiet.abort(), idleMs);
   };
-  for (;;) {
-    const { value, done } = await reader.read();
-    if (done) break;
-    buffer += decoder.decode(value, { stream: true }).replace(/\r\n/g, '\n');
-    let end: number;
-    while ((end = buffer.indexOf('\n\n')) >= 0) {
-      handle(buffer.slice(0, end));
-      buffer = buffer.slice(end + 2);
+  const quietError = () => new ApiError(504, 'stream_quiet', { message: 'The reply stopped arriving. Please try again.' });
+  heard();
+  try {
+    let res: Response;
+    try {
+      res = await fetch(path, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', accept: 'text/event-stream' },
+        body: JSON.stringify(body),
+        credentials: 'same-origin',
+        signal: signal ? AbortSignal.any([signal, quiet.signal]) : quiet.signal,
+      });
+    } catch (err) {
+      if (quiet.signal.aborted && !signal?.aborted) throw quietError();
+      throw err;
     }
+    heard();
+    if (!res.ok || !res.headers.get('content-type')?.includes('text/event-stream') || !res.body) {
+      const text = await res.text();
+      const data = parseBody(text, res.ok);
+      if (!res.ok) throw new ApiError(res.status, (data as { error?: string } | null)?.error ?? 'request_failed', data);
+      return data as T;
+    }
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = '';
+    let soFar = '';
+    let result: T | undefined;
+    const handle = (block: string) => {
+      let event = 'message';
+      let data = '';
+      for (const line of block.split('\n')) {
+        if (line.startsWith('event:')) event = line.slice(6).trim();
+        else if (line.startsWith('data:')) data += line.slice(5).replace(/^ /, '');
+      }
+      if (!data) return;
+      const parsed = JSON.parse(data) as { text?: string; error?: string };
+      if (event === 'delta' && parsed.text) {
+        soFar += parsed.text;
+        onText(soFar);
+      } else if (event === 'reset') {
+        // The server is starting the reply again with another model.
+        soFar = '';
+        onText('');
+      } else if (event === 'done') result = parsed as T;
+      else if (event === 'error') throw new ApiError(502, parsed.error ?? 'request_failed', parsed);
+    };
+    for (;;) {
+      let chunk: ReadableStreamReadResult<Uint8Array>;
+      try {
+        chunk = await reader.read();
+      } catch (err) {
+        if (quiet.signal.aborted && !signal?.aborted) throw quietError();
+        if (signal?.aborted) throw err;
+        throw new ApiError(502, 'stream_ended', { message: 'The reply was cut off. Please try again.' });
+      }
+      if (chunk.done) break;
+      heard();
+      buffer += decoder.decode(chunk.value, { stream: true }).replace(/\r\n/g, '\n');
+      let end: number;
+      while ((end = buffer.indexOf('\n\n')) >= 0) {
+        handle(buffer.slice(0, end));
+        buffer = buffer.slice(end + 2);
+      }
+      if (result !== undefined) break;
+    }
+    if (buffer.trim()) handle(buffer);
+    if (result === undefined) throw new ApiError(502, 'stream_ended', { message: 'The reply was cut off. Please try again.' });
+    void reader.cancel().catch(() => {});
+    return result;
+  } finally {
+    clearTimeout(timer);
   }
-  if (buffer.trim()) handle(buffer);
-  if (result === undefined) throw new ApiError(502, 'stream_ended', { message: 'The reply was cut off. Please try again.' });
-  return result;
 }
 
 /** Wakes the server (and its database connection) so the next request isn't slowed by a cold start. */

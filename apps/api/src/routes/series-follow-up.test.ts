@@ -20,6 +20,9 @@ async function setup() {
   const app = createApp(ctx);
   const admin = await signUpVerified(app, ctx, { email: 'root@example.com', role: 'admin', twoFactorEnabled: true });
   const user = await signUpVerified(app, ctx, { email: 'user@example.com', feedbackGiven: true });
+  // Held for a person only with the automatic quality editor switched off.
+  const [root] = await ctx!.db.select().from(schema.user).where(eq(schema.user.email, 'root@example.com'));
+  await ctx!.settings.update({ features: { qualityAgent: false } }, { id: root!.id });
   const h = (c: string) => ({ cookie: c, 'content-type': 'application/json', origin: ctx!.env.APP_URL });
   return { app, admin, user, h };
 }

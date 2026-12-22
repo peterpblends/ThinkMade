@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { createGeminiTts, TtsRateLimitedError } from './gemini';
+import { createGeminiTts, deliveryDirection, directorNote, TtsRateLimitedError } from './gemini';
 
 const pcm = (n: number) => Buffer.from(new Int16Array(n).fill(1000).buffer).toString('base64');
 const ok = (n = 2400) => new Response(JSON.stringify({ candidates: [{ content: { parts: [{ inlineData: { mimeType: 'audio/L16;codec=pcm;rate=24000', data: pcm(n) } }] } }] }), { status: 200 });
@@ -60,5 +60,16 @@ describe('checking Gemini is available', () => {
     expect(urls.every((u) => !u.includes(':generateContent'))).toBe(true);
     const none = createGeminiTts({ apiKey: 'bad', fetch: (async () => new Response('', { status: 403 })) as unknown as typeof fetch });
     expect(await none.available()).toBe(false);
+  });
+});
+
+describe('director note', () => {
+  it("carries the podcast's pace and expressiveness, and asks for real thinking, not reading", () => {
+    const lines = [{ speaker: 'Maya', voice: 'gemini:Sulafat' }, { speaker: 'Leo', voice: 'gemini:Charon' }];
+    expect(directorNote(lines, 'en', { speed: 0.96, expressiveness: 0.75 })).toContain('unhurried, relaxed pace');
+    expect(directorNote(lines, 'en', { speed: 0.96, expressiveness: 0.75 })).toContain('animated and expressive');
+    expect(directorNote(lines, 'en', { speed: 1.05 })).toContain('brisk, lively pace');
+    expect(deliveryDirection({ speed: 1, expressiveness: 0.15 })).toContain('calm and even');
+    expect(directorNote([{ speaker: 'Maya' }])).toContain('perform them naturally, never as if reading');
   });
 });
