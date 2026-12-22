@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { eq } from 'drizzle-orm';
 import { schema } from '@thinkmade/db';
 import type { ChatMessage } from '@thinkmade/ai';
-import { runNextJob } from './index';
+import { runNextJob, sendHeldEpisodesToEditor } from './index';
 import { draftScore, finalDecision, mergeDirectives, scriptForEditor } from './quality-agent';
 import { repetitionReport } from './repetition';
 import { fakeResponder, setFakeEditor, setFakeValidation } from './testing/fake-responder';
@@ -130,6 +130,57 @@ describe('the automatic quality editor (feature on)', () => {
     const [ep] = await world.db.select().from(schema.episode);
     expect(ep!.status).toBe('needs_review');
     expect((await world.db.select().from(schema.episodeQualityCheck)).some((c) => c.checkedBy === 'agent')).toBe(false);
+  });
+});
+
+describe('episodes held for a person before the editor was switched on', () => {
+  let scriptCalls = 0;
+  let editorCalls = 0;
+  const counting = (messages: ChatMessage[]) => {
+    const sys = String(messages[0]!.content);
+    if (sys.startsWith('STAGE: script')) scriptCalls++;
+    if (sys.startsWith('STAGE: plan') && String(messages[1]!.content).includes('"editorReview"')) editorCalls++;
+    return natural(messages);
+  };
+  const holdOne = async () => {
+    setFakeValidation(() => fail({ accuracy: 2 }));
+    world = await makeWorld(counting);
+    const job = await world.enqueue('Held earlier', { episodes: 1, speakerFormat: 'single' });
+    await runNextJob(world.deps);
+    const [held] = await world.db.select().from(schema.episode);
+    expect(held!.status).toBe('needs_review');
+    scriptCalls = 0;
+    editorCalls = 0;
+    return job;
+  };
+
+  it('are recorded from their saved draft once it passes review, with no person involved', async () => {
+    const job = await holdOne();
+    setFakeValidation(() => PASS);
+    // The switch is on (the default): the worker's next pass resumes the podcast.
+    expect(await runNextJob(world!.deps)).toBe(true);
+    const [ep] = await world!.db.select().from(schema.episode);
+    expect(ep!.status).toBe('ready');
+    expect(ep!.audioKey).toMatch(/\.mp3$/);
+    const [j] = await world!.db.select().from(schema.generationJob).where(eq(schema.generationJob.id, job.id));
+    expect(j!.status).toBe('succeeded');
+    expect(j!.options).toMatchObject({ qualityAgent: true });
+    // Nothing was rewritten: the held draft itself passed.
+    expect(scriptCalls).toBe(0);
+  });
+
+  it('go straight to the editor when their draft still fails, and are never resumed twice', async () => {
+    await holdOne();
+    await runNextJob(world!.deps);
+    const [ep] = await world!.db.select().from(schema.episode);
+    expect(ep!.status).not.toBe('needs_review');
+    // The editor ran first; the rewrites and fresh drafts the episode already had were not repeated before it.
+    expect(editorCalls).toBeGreaterThan(0);
+    const agent = (await world!.db.select().from(schema.episodeQualityCheck)).filter((c) => c.checkedBy === 'agent');
+    expect(agent[0]!.notes[0]).toMatch(/Quality editor \(round 1/);
+    // Already resumed once: a later pass leaves it alone even if something were held again.
+    await world!.db.update(schema.episode).set({ status: 'needs_review' });
+    expect(await sendHeldEpisodesToEditor(world!.db)).toBe(0);
   });
 });
 

@@ -21,6 +21,7 @@ import { defaultStageModel, getActiveAppSettings, getStageModel, indexSeriesEmbe
 import type { WorkerDeps } from './deps';
 import { runJob } from './pipeline';
 import { createListenerNotifier } from '@thinkmade/notify';
+import { and, desc, eq } from 'drizzle-orm';
 import { claimNextJob } from './queue';
 import { cleanupExpiredUploads } from './media';
 import { fakeResponder, fakeVerifyBook } from './testing/fake-responder';
@@ -107,9 +108,49 @@ export async function reindexPublicSeries(deps: Pick<WorkerDeps, 'db' | 'embedde
   return ids.length;
 }
 
+/**
+ * With the automatic quality editor switched on, episodes still held for a person go to it instead: each podcast
+ * with held episodes has its job resumed once (from its saved drafts, with a fresh token allowance and the editor
+ * on). Returns how many podcasts were resumed.
+ */
+export async function sendHeldEpisodesToEditor(db: Db, log: (message: string, extra?: Record<string, unknown>) => void = (m, e) => console.info(`[worker] ${m}`, e ?? '')): Promise<number> {
+  const held = await db.selectDistinct({ seriesId: schema.episode.seriesId }).from(schema.episode).where(eq(schema.episode.status, 'needs_review'));
+  let resumed = 0;
+  for (const { seriesId } of held) {
+    if (!seriesId) continue;
+    const [job] = await db.select().from(schema.generationJob).where(eq(schema.generationJob.seriesId, seriesId)).orderBy(desc(schema.generationJob.createdAt)).limit(1);
+    if (!job || !['failed', 'partial', 'succeeded', 'cancelled'].includes(job.status)) continue;
+    const prior = (job.state ?? {}) as Record<string, unknown> & { editorResumed?: boolean; scripts?: Record<string, { tokens?: number }> };
+    if (prior.editorResumed) continue;
+    // A fresh start, as when a person retries it: the rate-limit wait, automatic restarts and token allowances too.
+    const { rateLimitRetries: _r, rateLimitedSince: _s, autoRestarts: _a, tokens: _t, ...state } = prior;
+    if (state.scripts) state.scripts = Object.fromEntries(Object.entries(state.scripts).map(([k, v]) => [k, { ...v, tokens: 0 }]));
+    const updated = await db
+      .update(schema.generationJob)
+      .set({
+        status: 'queued',
+        attempts: 0,
+        error: null,
+        finishedAt: null,
+        cancelRequested: 0,
+        runAfter: new Date(),
+        options: { ...(job.options as Record<string, unknown>), qualityAgent: true },
+        state: { ...state, editorResumed: true },
+      })
+      .where(and(eq(schema.generationJob.id, job.id), eq(schema.generationJob.status, job.status)))
+      .returning({ id: schema.generationJob.id });
+    if (!updated.length) continue;
+    await db.update(schema.podcastSeries).set({ status: 'generating' }).where(eq(schema.podcastSeries.id, seriesId));
+    log('held episodes sent to the quality editor', { jobId: job.id, seriesId });
+    resumed++;
+  }
+  return resumed;
+}
+
 /** Claims and runs one job. Returns false when the queue is empty. */
 export async function runNextJob(deps: WorkerDeps): Promise<boolean> {
   const settings = await getActiveAppSettings(deps.db);
+  if (settings.features.qualityAgent) await sendHeldEpisodesToEditor(deps.db, deps.log).catch((e) => deps.log?.('could not send held episodes to the quality editor', { error: String(e) }));
   const job = await claimNextJob(deps.db, deps.workerId, { leaseSeconds: deps.leaseSeconds ?? 600, concurrency: settings.limits.generationConcurrency });
   if (!job) return false;
   await runJob(job, deps);

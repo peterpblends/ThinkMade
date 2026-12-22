@@ -83,6 +83,8 @@ interface ScriptState {
 }
 
 export interface JobState {
+  /** Resumed once so the automatic quality editor could take over episodes held for a person. */
+  editorResumed?: boolean;
   /** Episodes this job made, and whether the listener was told the first one is ready (per job: copied state belongs to another). */
   readyNotices?: { job: string; made: number[]; first?: boolean };
   media?: { analyses: MediaAnalysis[]; notes: string[] };
@@ -992,11 +994,13 @@ export async function runJob(job: ClaimedJob, deps: WorkerDeps): Promise<'succee
     for (const planned of state.plan.episodes) {
       const row = episodes.find((e) => e.number === planned.number)!;
       if (row.status === 'ready' || isRejected(row)) continue;
-      if (row.status === 'needs_review') {
+      // Held for a person: stays held, unless the automatic quality editor is on, which takes it from its draft.
+      const fromHold = row.status === 'needs_review';
+      if (fromHold && options.qualityAgent !== true) {
         held++;
         continue;
       }
-      const result = await writeAndVoiceEpisode(planned, row.id, row.speakerFormat as EpisodeFormat, (row.hosts ?? []) as Host[]);
+      const result = await writeAndVoiceEpisode(planned, row.id, row.speakerFormat as EpisodeFormat, (row.hosts ?? []) as Host[], fromHold);
       if (result === 'needs_review') held++;
       if (result === 'failed') unfit++;
       if (result === 'ready') {
@@ -1054,7 +1058,7 @@ export async function runJob(job: ClaimedJob, deps: WorkerDeps): Promise<'succee
       return await finalise('failed', message);
     }
 
-    async function writeAndVoiceEpisode(ep: PlannedEpisode, episodeId: string, format: EpisodeFormat, episodeHosts: Host[]): Promise<'ready' | 'needs_review' | 'failed'> {
+    async function writeAndVoiceEpisode(ep: PlannedEpisode, episodeId: string, format: EpisodeFormat, episodeHosts: Host[], fromHold = false): Promise<'ready' | 'needs_review' | 'failed'> {
       // Voices are checked and locked before a word is written: a series host keeps the series' voice in every
       // episode, every voice matches its host's gender (and name), and no two hosts share one.
       const locked = episodeHosts.map((h) => {
@@ -1238,6 +1242,8 @@ export async function runJob(job: ClaimedJob, deps: WorkerDeps): Promise<'succee
         (earlier ??= (await db.select({ t: schema.episode.transcript, id: schema.episode.id }).from(schema.episode).where(and(eq(schema.episode.seriesId, seriesId!), eq(schema.episode.status, 'ready'))))
           .filter((r) => r.id !== episodeId && !!r.t)
           .map((r) => r.t!));
+      /** What the episode is about, which it may name as often as it needs to. */
+      const keyTerms = [ep.title, state.understanding?.seriesTitle ?? '', ep.book ?? '', anchorBook?.title ?? '', ...[ep.primaryModelSlug, ...(ep.supportingModelSlugs ?? [])].map((slug) => state.models?.find((m) => m.slug === slug)?.name ?? slug.replace(/-/g, ' '))].filter(Boolean);
       type Verdict = { passed: boolean; agg: Judgement; checks: CheckProblem[]; notes: string[]; repetition: RepetitionReport | null };
 
       /**
@@ -1247,7 +1253,7 @@ export async function runJob(job: ClaimedJob, deps: WorkerDeps): Promise<'succee
        * it is close to the standard; otherwise the episode is marked as not made.
        */
       const qualityEditor = async (verdict: Verdict): Promise<'rewritten' | 'record' | 'failed'> => {
-        const repetition = verdict.repetition ?? repetitionReport(progress.sections.map((d) => d.segments), { hostNames: hosts.map((h) => h.name), earlierEpisodes: await earlierTranscripts() });
+        const repetition = verdict.repetition ?? repetitionReport(progress.sections.map((d) => d.segments), { hostNames: hosts.map((h) => h.name), earlierEpisodes: await earlierTranscripts(), keyTerms });
         if ((progress.agentRounds ?? 0) >= agentRoundsAllowed) {
           const best = progress.best;
           const decision = best ? finalDecision(best, quality.minScore) : { record: false, reason: 'No draft came close to the standard.' };
@@ -1320,6 +1326,10 @@ export async function runJob(job: ClaimedJob, deps: WorkerDeps): Promise<'succee
         return 'rewritten';
       };
 
+      // An episode that was held for a person before the editor was switched on has already been through every
+      // rewrite and fresh draft: if its draft still fails review, it goes straight to the editor.
+      let straightToEditor = fromHold && agentOn && progress.sections.length > 0;
+      if (straightToEditor) progress.regenerations = Math.max(progress.regenerations ?? 0, maxRegenerations);
       for (let revision = 1; !humanApproval; revision++) {
         await fixSwappedSpeakers();
         const done = progress.sections;
@@ -1352,7 +1362,7 @@ export async function runJob(job: ClaimedJob, deps: WorkerDeps): Promise<'succee
           const failing = failingCriteria(agg.scores, quality.minScore);
           // With the quality editor on, repetition is judged strictly too: repeated phrases, sentences, verbal tics,
           // overused words and lines lifted from earlier episodes all send the script back.
-          const repetition = agentOn ? repetitionReport(sections, { hostNames: hosts.map((h) => h.name), earlierEpisodes: await earlierTranscripts() }) : null;
+          const repetition = agentOn ? repetitionReport(sections, { hostNames: hosts.map((h) => h.name), earlierEpisodes: await earlierTranscripts(), keyTerms }) : null;
           const passed = failing.length === 0 && checks.length === 0 && !repetition?.failed;
           const notes = [...failing.map((c) => `Below standard: ${CRITERIA_LABELS[c]}.`), ...checks.map((c) => c.message), ...(repetition?.failed ? repetitionNotes(repetition, 8) : []), ...agg.problems];
           await db
@@ -1390,7 +1400,8 @@ export async function runJob(job: ClaimedJob, deps: WorkerDeps): Promise<'succee
           spendingOn = null;
           return 'needs_review';
         }
-        if (revision > quality.maxRevisions) {
+        if (revision > quality.maxRevisions || straightToEditor) {
+          straightToEditor = false;
           if ((progress.regenerations ?? 0) < maxRegenerations) {
             // Start the episode again from a blank page, carrying what every failed draft was marked down for.
             progress.issues = [...new Set([...(progress.issues ?? []), ...verdict.notes, ...(verdict.agg.revisionNotes ? [verdict.agg.revisionNotes] : [])])].slice(-20);
