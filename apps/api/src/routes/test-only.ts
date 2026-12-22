@@ -19,5 +19,15 @@ export function testOnlyRoutes(ctx: AppContext) {
     const updated = await ctx.db.update(schema.user).set({ role: 'admin' }).where(eq(schema.user.email, email)).returning({ id: schema.user.id });
     return updated.length ? c.json({ ok: true }) : c.json({ error: 'not_found' }, 404);
   });
+  /** Makes the user's sessions two days old, as on a phone that has stayed signed in. */
+  r.post('/age-sessions', async (c) => {
+    const email = c.req.query('email') ?? '';
+    const { eq } = await import('drizzle-orm');
+    const { schema } = await import('@thinkmade/db');
+    const [found] = await ctx.db.select({ id: schema.user.id }).from(schema.user).where(eq(schema.user.email, email));
+    if (!found) return c.json({ error: 'not_found' }, 404);
+    await ctx.db.update(schema.session).set({ createdAt: new Date(Date.now() - 2 * 24 * 3600_000) }).where(eq(schema.session.userId, found.id));
+    return c.json({ ok: true });
+  });
   return r;
 }

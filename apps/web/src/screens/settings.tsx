@@ -127,9 +127,18 @@ interface PasskeyRow {
   createdAt?: string | Date | null;
 }
 
+/** Adding a passkey needs a sign-in from the last day; older sessions get this code back. */
+function needsRecentSignIn(error: { code?: string; status?: number } | null | undefined): boolean {
+  return error?.code === 'SESSION_NOT_FRESH' || error?.status === 403;
+}
+
 function PasskeySection() {
+  const { user } = useSession();
   const [rows, setRows] = useState<PasskeyRow[]>([]);
   const [error, setError] = useState<string | null>(null);
+  const [confirming, setConfirming] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [ready, setReady] = useState(false);
   const load = async () => {
     const { data } = await authClient.passkey.listUserPasskeys();
     setRows((data as PasskeyRow[] | null) ?? []);
@@ -137,6 +146,41 @@ function PasskeySection() {
   useEffect(() => {
     void load();
   }, []);
+
+  const add = async () => {
+    setError(null);
+    setBusy(true);
+    try {
+      const result = await authClient.passkey.addPasskey({ name: navigator.platform || 'This device' });
+      if (result?.error) {
+        if (needsRecentSignIn(result.error)) return setConfirming(true);
+        return setError('The passkey was not added. If you cancelled, you can try again.');
+      }
+      setConfirming(false);
+      await load();
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const confirmPassword = async (e: FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    if (!user) return;
+    const password = String(new FormData(e.currentTarget).get('password') ?? '');
+    setError(null);
+    setBusy(true);
+    const { data, error: signInError } = await authClient.signIn.email({ email: user.email, password });
+    setBusy(false);
+    if (signInError) return setError('That password is not right. Please try again.');
+    if (data && 'twoFactorRedirect' in data && data.twoFactorRedirect) {
+      return setError('Your account uses two-step verification. Sign out, sign back in, then add your passkey.');
+    }
+    // Safari only opens Face ID from a tap, so ask for one more instead of starting it here.
+    setConfirming(false);
+    setError(null);
+    setReady(true);
+  };
+
   if (!supportsPasskeys()) {
     return (
       <Section title="Passkeys">
@@ -168,17 +212,24 @@ function PasskeySection() {
           ))}
         </ul>
       )}
-      <Button
-        variant="secondary"
-        onClick={async () => {
-          setError(null);
-          const result = await authClient.passkey.addPasskey({ name: navigator.platform || 'This device' });
-          if (result?.error) setError('The passkey was not added. You can try again.');
-          await load();
-        }}
-      >
-        Add a passkey
-      </Button>
+      {confirming ? (
+        <form onSubmit={confirmPassword} className="flex flex-col gap-3">
+          <p className="text-[0.95rem]">For your security, enter your password to add a passkey.</p>
+          <Field label="Password" name="password" type="password" autoComplete="current-password" required />
+          <div className="flex gap-2">
+            <Button type="submit" busy={busy}>
+              Continue
+            </Button>
+            <Button type="button" variant="ghost" onClick={() => setConfirming(false)}>
+              Cancel
+            </Button>
+          </div>
+        </form>
+      ) : (
+        <Button variant="secondary" busy={busy} onClick={add}>
+          {ready ? 'Add your passkey now' : 'Add a passkey'}
+        </Button>
+      )}
       {error && (
         <Notice tone="error" role="alert">
           {error}
