@@ -99,11 +99,11 @@ jobs:
           path: |
             ~/.cache/pip
             ~/.cache/huggingface
-          key: pocket-tts-v1
+          key: pocket-tts-v2
       - name: Start Pocket TTS
         if: github.event_name != 'schedule' || steps.due.outputs.count != '0'
         run: |
-          pip install pocket-tts --extra-index-url https://download.pytorch.org/whl/cpu || { echo "::warning::Pocket TTS could not be installed"; exit 0; }
+          pip install pocket-tts "tokenizers<1" --extra-index-url https://download.pytorch.org/whl/cpu || { echo "::warning::Pocket TTS could not be installed"; exit 0; }
           nohup pocket-tts serve --host 127.0.0.1 --port 8765 > pocket.log 2>&1 &
           for i in $(seq 1 90); do
             if curl -sf http://127.0.0.1:8765/ > /dev/null; then
