@@ -23,27 +23,24 @@ export function inputOf(messages: ChatMessage[]): Record<string, any> {
   return i >= 0 ? JSON.parse(text.slice(i + 6)) : {};
 }
 
-const SENTENCES = [
-  'Think about the last time a decision felt obvious and still turned out badly.',
-  'The useful question is what you gave up without noticing.',
-  'Here is how to spot it: look for the option nobody wrote down.',
-  'Imagine a small team choosing between two projects with the same budget.',
-  'The first step is to name the real alternative, not a straw man.',
-  'Then put a rough value on it, even if the number is uncertain.',
-  'Notice how the choice changes once the hidden cost is on the table.',
-  'That is the habit worth practising this week.',
-];
+// Word lists of different prime lengths, combined so no phrase of four or more words comes back and no word is
+// leaned on: the scripted podcast passes the strict repetition check the way a well-written one does.
+const OPENERS = 'Picture|Consider|Remember|Take|Notice|Think about|Look at|Imagine|Recall|Watch|Ask about|Start with|Compare|Follow|Weigh|Revisit|Question|Describe|Sketch'.split('|');
+const WHO = 'a nurse|my neighbour|one founder|a pilot|our editor|a teacher|some farmer|that baker|a surveyor|my cousin|a chemist|one ranger|a tailor|our auditor|a sailor|one painter|a mechanic|that broker|a librarian|one dancer|a jeweller|our plumber|a referee|one gardener|a translator|that potter|a courier|our curator|a geologist|one violinist|a carpenter'.split('|');
+const DOING = 'pricing|delaying|splitting|testing|ranking|mapping|trimming|doubling|pausing|funding|staffing|rescheduling|declining|bundling|outsourcing|scaling|piloting|merging|renaming|automating|shelving|reviewing|auditing|sequencing|hedging|forecasting|budgeting|drafting|negotiating|prototyping|simplifying|tracking|chunking|pruning|batching|swapping|reframing'.split('|');
+const WHAT = 'two offers|a shipment|three bids|spare capacity|an orchard|weekend shifts|its roadmap|old inventory|a lease|holiday cover|their pricing|a backlog|new hires|one supplier|loose ends|a renovation|seasonal demand|a festival|night routes|software licences|grant money'.split('|');
+const WHEN = 'before winter|after lunch|during harvest|on Tuesday|at dawn|mid-season|by Friday|last spring|in March|overnight|this quarter|next month|at closing|on deadline|around payday|after inspection|during audits|before launch|at midnight|in autumn|on weekends|after storms|during exams'.split('|');
+const WHY = 'because cash ran short|since rain arrived early|when prices jumped|as rivals moved first|once costs doubled|after customers complained|while staff were away|though nobody asked|so margins held|until demand settled|whenever trucks stalled|unless partners agreed|because rules changed'.split('|');
 
 let sentenceCounter = 0;
-const ORDINALS = ['first', 'next', 'another', 'a further', 'one more', 'a final'];
-/** Distinct sentences (so the repetition check passes) of roughly `target` words. */
+/** Distinct, varied sentences (so the repetition check passes) of roughly `target` words. */
 function words(target: number): string {
   const out: string[] = [];
   let n = 0;
   while (n < target) {
     const k = sentenceCounter++;
-    const base = SENTENCES[k % SENTENCES.length]!.replace(/\.$/, '');
-    const s = `${base}, which is the ${ORDINALS[k % ORDINALS.length]} idea in thread ${Math.floor(k / SENTENCES.length) + 1}.`;
+    const pick = (list: string[], stride: number) => list[(k * stride) % list.length]!;
+    const s = `${pick(OPENERS, 1)} ${pick(WHO, 7)} ${pick(DOING, 5)} ${pick(WHAT, 11)} ${pick(WHEN, 3)} ${pick(WHY, 4)}.`;
     out.push(s);
     n += s.split(' ').length;
   }

@@ -166,6 +166,9 @@ describe('AI model and prompt administration', () => {
 describe('quality review queue', () => {
   it('lets an admin record a held script after human review', async () => {
     const { app, cookie, h } = await admin();
+    // Held for a person only with the automatic quality editor switched off.
+    const [me] = await ctx!.db.select().from(schema.user).where(eq(schema.user.email, 'root@example.com'));
+    await ctx!.settings.update({ features: { qualityAgent: false } }, { id: me!.id });
     setFakeValidation(() => ({ scores: { model: 5, thinking: 5, seeing: 5, doing: 5, flow: 5, accuracy: 2, sources: 5, repetition: 5 }, passed: false, problems: ['Unsupported claim'], sectionsToRevise: [1], revisionNotes: 'fix' }));
     await app.request('/api/generations', { method: 'POST', headers: h(cookie), body: JSON.stringify({ topic: 'Held for review', customization: ONE }) });
     await runNextJob(ctx!.worker!);

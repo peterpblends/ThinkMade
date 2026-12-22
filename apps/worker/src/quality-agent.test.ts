@@ -113,6 +113,15 @@ describe('the automatic quality editor (feature on)', () => {
     expect(decision.notes[0]).toMatch(/recorded without a person/);
   });
 
+  it('leaves a good, varied script alone: it passes the strict repetition check first time', async () => {
+    world = await makeWorld();
+    const job = await world.enqueue('Fine as it is', { episodes: 2, qualityAgent: true });
+    await runNextJob(world.deps);
+    const [j] = await world.db.select().from(schema.generationJob).where(eq(schema.generationJob.id, job.id));
+    expect(j!.status).toBe('succeeded');
+    expect((await world.db.select().from(schema.episodeQualityCheck)).some((c) => c.checkedBy === 'agent')).toBe(false);
+  });
+
   it('with the feature off, still holds the episode for a person as before', async () => {
     setFakeValidation(() => fail({ accuracy: 2 }));
     world = await makeWorld(natural);
