@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { Link } from 'react-router';
-import { ChevronDown, ChevronUp, LoaderCircle, Pause, Play, RefreshCw, Search, Trash2 } from 'lucide-react';
+import { ChevronDown, ChevronUp, LoaderCircle, Pause, Play, RefreshCw, RotateCcw, Search, Trash2 } from 'lucide-react';
 import { api, type ApiError } from '../../lib/api';
 import { formatDuration } from '../../lib/format';
 import type { SeriesDetail } from '../../lib/types';
@@ -27,7 +27,7 @@ const STATUS_TONE: Record<string, string> = { ready: 'bg-sage-soft text-sage-ink
 
 const message = (err: unknown, fallback: string) => ((err as ApiError).body as { message?: string } | null)?.message ?? fallback;
 
-/** Admin: every listener's podcasts, to listen to, regenerate or delete. */
+/** Admin: every listener's podcasts, to listen to, restart, regenerate or delete. */
 export function AdminPodcasts() {
   const [q, setQ] = useState('');
   const [status, setStatus] = useState('');
@@ -98,6 +98,17 @@ function PodcastRow({ p, onNote }: { p: AdminPodcast; onNote: (n: { tone: 'error
     },
     onError: (err) => onNote({ tone: 'error', text: message(err, 'Could not regenerate this podcast.') }),
   });
+  // Puts a paused, stuck or errored podcast back to work now, from where it stopped.
+  const restart = useMutation({
+    mutationFn: (jobId: string) => api(`/api/admin/generations/${jobId}/restart`, { method: 'POST' }),
+    onMutate: () => onNote(null),
+    onSuccess: async () => {
+      onNote({ tone: 'info', text: `“${p.title}” was restarted. It picks up where it stopped, and its finished episodes are kept.` });
+      await refresh();
+    },
+    onError: (err) => onNote({ tone: 'error', text: message(err, 'Could not restart this podcast.') }),
+  });
+  const restartable = !!p.job && (p.status === 'generating' || ['failed', 'partial'].includes(p.job.status));
   const remove = useMutation({
     mutationFn: (reason: string) => api(`/api/admin/podcasts/${p.id}`, { method: 'DELETE', body: JSON.stringify({ reason }) }),
     onMutate: () => onNote(null),
@@ -144,6 +155,19 @@ function PodcastRow({ p, onNote }: { p: AdminPodcast; onNote: (n: { tone: 'error
           >
             <RefreshCw aria-hidden size={16} /> Regenerate
           </Button>
+          {restartable && (
+            <Button
+              variant="secondary"
+              className="min-h-11 text-sm"
+              disabled={restart.isPending || remove.isPending}
+              busy={restart.isPending}
+              onClick={() => {
+                if (window.confirm(`Restart “${p.title}” now? It picks up where it stopped; finished episodes are kept.`)) restart.mutate(p.job!.id);
+              }}
+            >
+              <RotateCcw aria-hidden size={16} /> Restart
+            </Button>
+          )}
           <Button
             variant="danger"
             className="min-h-11 text-sm"

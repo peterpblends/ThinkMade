@@ -26,16 +26,17 @@ const SERIES = {
 
 afterEach(() => vi.unstubAllGlobals());
 
-function setup() {
+function setup(podcast: AdminPodcast = PODCAST) {
   const calls: Array<{ url: string; method: string; body: unknown }> = [];
   vi.stubGlobal(
     'fetch',
     vi.fn(async (url: string, init?: RequestInit) => {
       const u = String(url);
       calls.push({ url: u, method: init?.method ?? 'GET', body: init?.body ? JSON.parse(String(init.body)) : null });
-      if (u.startsWith('/api/admin/podcasts?')) return json({ podcasts: [PODCAST], more: false });
+      if (u.startsWith('/api/admin/podcasts?')) return json({ podcasts: [podcast], more: false });
       if (u === '/api/series/s1') return json(SERIES);
       if (u.endsWith('/regenerate')) return json({ jobId: 'j2', status: 'queued' }, 202);
+      if (u.endsWith('/restart')) return json({ id: 'j1', status: 'queued' }, 202);
       if (init?.method === 'DELETE') return json({ deleted: true });
       return json({});
     }),
@@ -74,6 +75,20 @@ describe('AdminPodcasts', () => {
     await userEvent.click(screen.getByRole('button', { name: /Delete/ }));
     expect(calls.find((c) => c.method === 'DELETE')).toMatchObject({ url: '/api/admin/podcasts/s1', body: { reason: 'Requested by the owner' } });
     expect(await screen.findByText(/was deleted/)).toBeInTheDocument();
+  });
+
+  it('restarts a podcast that is still being made, from where it stopped', async () => {
+    const calls = setup({ ...PODCAST, status: 'generating', readyCount: 1, episodeCount: 10, job: { id: 'j1', status: 'queued', error: null } });
+    vi.spyOn(window, 'confirm').mockReturnValue(true);
+    await userEvent.click(await screen.findByRole('button', { name: /^Restart$/ }));
+    expect(calls.find((c) => c.url.endsWith('/restart'))).toMatchObject({ url: '/api/admin/generations/j1/restart', method: 'POST' });
+    expect(await screen.findByText(/was restarted/)).toBeInTheDocument();
+  });
+
+  it('offers no restart for a finished podcast', async () => {
+    setup();
+    await screen.findByRole('link', { name: 'Negotiating a Raise' });
+    expect(screen.queryByRole('button', { name: /^Restart$/ })).not.toBeInTheDocument();
   });
 
   it('searches by title or owner', async () => {
