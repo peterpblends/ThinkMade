@@ -75,6 +75,9 @@ interface ScriptState {
     tokens?: number;
     /** Rounds the automatic quality editor has run on this episode. */
     agentRounds?: number;
+    /** The quality editor's last round could not bring it to standard: it is not tried again when this job
+     * resumes after a pause (a restart or a regenerate tries again). */
+    gaveUp?: boolean;
     /** The editor's standing instructions for every section the writer writes. */
     editor?: EditorDirectives;
     /** The best draft reviewed so far, kept in case no draft fully passes. */
@@ -994,6 +997,12 @@ export async function runJob(job: ClaimedJob, deps: WorkerDeps): Promise<'succee
     for (const planned of state.plan.episodes) {
       const row = episodes.find((e) => e.number === planned.number)!;
       if (row.status === 'ready' || isRejected(row)) continue;
+      // Settled as not made by the quality editor: reviewing it again on every resume only spends the AI
+      // services' allowance the remaining episodes need.
+      if (row.status === 'failed' && state.scripts?.[String(planned.number)]?.gaveUp) {
+        unfit++;
+        continue;
+      }
       // Held for a person: stays held, unless the automatic quality editor is on, which takes it from its draft.
       const fromHold = row.status === 'needs_review';
       if (fromHold && options.qualityAgent !== true) {
@@ -1268,6 +1277,7 @@ export async function runJob(job: ClaimedJob, deps: WorkerDeps): Promise<'succee
             await saveState(db, job.id, state);
             return 'record';
           }
+          progress.gaveUp = true;
           await saveState(db, job.id, state);
           await db.update(schema.episode).set({ status: 'failed', script: progress.sections.flatMap((d) => d.segments) }).where(eq(schema.episode.id, episodeId));
           return 'failed';
