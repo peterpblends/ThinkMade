@@ -97,6 +97,16 @@ describe('the automatic quality editor (feature on)', () => {
     // Two editor rounds, then its decision.
     expect(agent).toHaveLength(3);
     expect(agent.at(-1)!.notes[0]).toMatch(/decision: It is still well below standard on accuracy/);
+
+    // Resumed with the same progress (as after a pause for the AI services' limits): the settled episode is
+    // not reviewed or rewritten again.
+    let reviews = 0;
+    setFakeValidation(() => (reviews++, fail({ accuracy: 2 }, 'Cites a statistic with no source.')));
+    await world.db.update(schema.generationJob).set({ status: 'queued', runAfter: new Date(Date.now() - 1000) }).where(eq(schema.generationJob.id, job.id));
+    await runNextJob(world.deps);
+    expect(reviews).toBe(0);
+    expect((await world.db.select().from(schema.episodeQualityCheck)).filter((c) => c.checkedBy === 'agent')).toHaveLength(3);
+    expect((await world.db.select().from(schema.episode))[0]!.status).toBe('failed');
   });
 
   it('records the best draft when it is close to the standard with nothing a listener would trip over', async () => {
