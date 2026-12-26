@@ -146,7 +146,7 @@ export function AdminReport() {
                 type="button"
                 aria-pressed={view === key}
                 onClick={() => setView(key)}
-                className={`min-h-11 rounded-full border px-3 text-sm font-semibold transition ${view === key ? 'border-accent-strong bg-accent-strong text-on-accent' : 'border-line bg-surface text-ink hover:bg-surface-2'}`}
+                className={`min-h-11 rounded-full border px-3 text-sm font-semibold ${view === key ? 'border-accent-strong bg-accent-strong text-on-accent' : 'border-line bg-surface text-ink hover:bg-surface-2'}`}
               >
                 {label} <span className="tabular-nums">({counts[key]})</span>
               </button>
