@@ -494,13 +494,24 @@ export function adminOpsRoutes(ctx: AppContext) {
     });
   });
 
-  // A podcast that errored out (failed or only partly finished) is put back in the queue for its owner. The
-  // worker resumes from the saved progress; finished episodes are kept.
+  // A podcast that errored out (failed or only partly finished), is paused (waiting out a retry or the AI
+  // services' limits) or stuck (its worker stopped mid-run) is put back in the queue for its owner, to run now.
+  // The worker resumes from the saved progress; finished episodes are kept.
   r.post('/generations/:id/restart', async (c) => {
     const [job] = await ctx.db.select().from(schema.generationJob).where(eq(schema.generationJob.id, c.req.param('id')));
     if (!job) return c.json({ error: 'not_found' }, 404);
-    const result = await restartJob(ctx, job, ['failed', 'partial']);
-    if (!result.ok) return c.json({ error: 'not_restartable', message: job.status === 'queued' || job.status === 'running' ? 'This podcast is already in the queue.' : job.status === 'succeeded' ? 'This podcast finished; there is nothing to restart.' : result.message }, result.status);
+    const now = ctx.now();
+    const paused = job.status === 'queued' && !!job.runAfter && job.runAfter > now;
+    const stuck = job.status === 'running' && (!job.lockedUntil || job.lockedUntil < now);
+    const result = await restartJob(ctx, job, ['failed', 'partial', ...(paused ? ['queued'] : []), ...(stuck ? ['running'] : [])]);
+    if (!result.ok) {
+      const why =
+        job.status === 'queued' ? 'This podcast is already in the queue and will start shortly.'
+        : job.status === 'running' ? 'This podcast is being worked on right now.'
+        : job.status === 'succeeded' ? 'This podcast finished; there is nothing to restart.'
+        : result.message;
+      return c.json({ error: 'not_restartable', message: why }, result.status);
+    }
     const a = actor(c);
     await audit(a.id, a.ip, 'generation.restart', 'generation_job', job.id, { status: job.status, error: job.error }, { status: 'queued' });
     return c.json({ id: job.id, status: 'queued' }, 202);

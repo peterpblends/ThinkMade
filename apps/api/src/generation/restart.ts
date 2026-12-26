@@ -7,7 +7,8 @@ type Job = typeof schema.generationJob.$inferSelect;
 export type RestartResult = { ok: true } | { ok: false; status: 409; message: string };
 
 /**
- * Puts a failed, partial (or, for the listener, cancelled) job back in the queue. The worker resumes from its
+ * Puts a failed, partial (or, for the listener, cancelled; for an administrator, paused or stuck) job back in
+ * the queue, to run now. The worker resumes from its
  * saved progress and keeps the same series; ready episodes and those held for review are left as they are.
  */
 export async function restartJob(ctx: AppContext, job: Job, allowed: readonly string[]): Promise<RestartResult> {
@@ -17,7 +18,7 @@ export async function restartJob(ctx: AppContext, job: Job, allowed: readonly st
   if (state.scripts) state.scripts = Object.fromEntries(Object.entries(state.scripts).map(([k, v]) => [k, { ...v, tokens: 0 }]));
   const updated = await ctx.db
     .update(schema.generationJob)
-    .set({ status: 'queued', attempts: 0, error: null, finishedAt: null, cancelRequested: 0, runAfter: ctx.now(), state })
+    .set({ status: 'queued', attempts: 0, error: null, finishedAt: null, cancelRequested: 0, runAfter: ctx.now(), lockedBy: null, lockedUntil: null, state })
     .where(and(eq(schema.generationJob.id, job.id), eq(schema.generationJob.status, job.status)))
     .returning({ id: schema.generationJob.id });
   if (!updated.length) return { ok: false, status: 409, message: 'This series is already being retried.' };

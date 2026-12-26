@@ -34,7 +34,7 @@ jobs:
       NODE_ENV: production
       WORKER_DRAIN: 'true'
       WORKER_DRAIN_MINUTES: '300'
-      WORKER_DRAIN_WAIT_SECONDS: '2400'
+      WORKER_DRAIN_WAIT_SECONDS: '14400'
       MODEL_CACHE_DIR: ${{ github.workspace }}/.models
       DATABASE_URL: ${{ secrets.DATABASE_URL }}
       GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}

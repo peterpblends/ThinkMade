@@ -271,6 +271,29 @@ describe('usage dashboard, moderation and audit', () => {
     expect((await app.request('/api/admin/generations/nope/restart', { method: 'POST', headers: h(cookie) })).status).toBe(404);
   });
 
+  it('lets an admin restart a paused or stuck podcast now, but not one being worked on', async () => {
+    const { app, cookie, user, h } = await admin();
+    const created = (await (await app.request('/api/generations', { method: 'POST', headers: h(user), body: JSON.stringify({ topic: 'Why do we procrastinate?', customization: ONE }) })).json()) as { id: string };
+    const t = schema.generationJob;
+    const later = new Date(Date.now() + 3_600_000);
+    // Paused, waiting out the AI services' limits: it runs now.
+    await ctx!.db.update(t).set({ runAfter: later, attempts: 2, state: { rateLimitRetries: 4 } }).where(eq(t.id, created.id));
+    expect((await app.request(`/api/admin/generations/${created.id}/restart`, { method: 'POST', headers: h(cookie) })).status).toBe(202);
+    const [paused] = await ctx!.db.select().from(t).where(eq(t.id, created.id));
+    expect(paused).toMatchObject({ status: 'queued', attempts: 0 });
+    expect(paused!.runAfter.getTime()).toBeLessThanOrEqual(Date.now());
+    expect(paused!.state).not.toHaveProperty('rateLimitRetries');
+    // Being worked on right now: left alone.
+    await ctx!.db.update(t).set({ status: 'running', lockedBy: 'w1', lockedUntil: later }).where(eq(t.id, created.id));
+    const busy = await app.request(`/api/admin/generations/${created.id}/restart`, { method: 'POST', headers: h(cookie) });
+    expect(busy.status).toBe(409);
+    expect(((await busy.json()) as { message: string }).message).toMatch(/being worked on right now/);
+    // Its worker stopped mid-run: back in the queue.
+    await ctx!.db.update(t).set({ lockedUntil: new Date(Date.now() - 60_000) }).where(eq(t.id, created.id));
+    expect((await app.request(`/api/admin/generations/${created.id}/restart`, { method: 'POST', headers: h(cookie) })).status).toBe(202);
+    expect((await ctx!.db.select().from(t).where(eq(t.id, created.id)))[0]).toMatchObject({ status: 'queued', lockedBy: null, lockedUntil: null });
+  });
+
   it('lets an admin unpublish a public series, with an audit trail', async () => {
     const { app, cookie, user, h } = await admin();
     await app.request('/api/generations', { method: 'POST', headers: h(user), body: JSON.stringify({ topic: 'Public thing', customization: ONE }) });

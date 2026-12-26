@@ -189,13 +189,15 @@ export const CRITERIA_LABELS: Record<Criterion, string> = {
   instructions: "Follows the listener's requests",
 };
 
+const clipText = (x: string, max: number) => (x.length > max ? `${x.slice(0, max - 1).trimEnd()}…` : x);
 const score = z.coerce.number().int().min(1).max(5);
 export const judgementSchema = z.object({
   // A reviewer prompt an administrator wrote before "instructions" existed may not score it.
   scores: z.object(Object.fromEntries(CRITERIA.map((c) => [c, c === 'instructions' ? score.default(5) : score])) as Record<Criterion, typeof score>),
-  problems: z.array(z.string().max(400)).max(20).default([]),
-  sectionsToRevise: z.array(z.coerce.number().int().min(1)).max(20).default([]),
-  revisionNotes: z.string().max(2000).default(''),
+  // A long note is shortened rather than rejected: a rejection costs a whole new review.
+  problems: z.array(z.string().transform((x) => clipText(x, 400))).transform((a) => a.slice(0, 20)).default([]),
+  sectionsToRevise: z.array(z.coerce.number().int().min(1)).transform((a) => a.slice(0, 20)).default([]),
+  revisionNotes: z.string().transform((x) => clipText(x, 2000)).default(''),
 });
 export type Judgement = z.infer<typeof judgementSchema>;
 
