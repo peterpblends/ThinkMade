@@ -85,10 +85,20 @@ describe('AdminPodcasts', () => {
     expect(await screen.findByText(/was restarted/)).toBeInTheDocument();
   });
 
+  it('remakes every unfinished episode in one go, even while the podcast is still being made', async () => {
+    const calls = setup({ ...PODCAST, status: 'generating', readyCount: 3, episodeCount: 10, job: { id: 'j1', status: 'queued', error: null } });
+    vi.spyOn(window, 'confirm').mockReturnValue(true);
+    await userEvent.click(await screen.findByRole('button', { name: /Remake unfinished/ }));
+    expect(window.confirm).toHaveBeenCalledWith(expect.stringContaining('7 unfinished episodes'));
+    expect(calls.find((c) => c.url.endsWith('/regenerate'))).toMatchObject({ url: '/api/admin/podcasts/s1/regenerate', method: 'POST', body: { unfinished: true } });
+    expect(await screen.findByText(/unfinished episodes are being made again/)).toBeInTheDocument();
+  });
+
   it('offers no restart for a finished podcast', async () => {
     setup();
     await screen.findByRole('link', { name: 'Negotiating a Raise' });
     expect(screen.queryByRole('button', { name: /^Restart$/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Remake unfinished/ })).not.toBeInTheDocument();
   });
 
   it('searches by title or owner', async () => {

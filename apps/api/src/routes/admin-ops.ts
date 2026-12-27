@@ -553,14 +553,15 @@ export function adminOpsRoutes(ctx: AppContext) {
     });
   });
 
-  // Writes and records a podcast's episodes again (all of them, or the ones named) from its saved plan.
+  // Writes and records a podcast's episodes again (all of them, the ones named, or every unfinished one) from its
+  // saved plan.
   r.post('/podcasts/:id/regenerate', async (c) => {
-    const body = z.strictObject({ episodeIds: z.array(z.string().min(1)).max(50).optional() }).safeParse(await c.req.json().catch(() => ({})));
+    const body = z.strictObject({ episodeIds: z.array(z.string().min(1)).max(50).optional(), unfinished: z.boolean().optional() }).safeParse(await c.req.json().catch(() => ({})));
     if (!body.success) return c.json({ error: 'invalid_request' }, 400);
     try {
-      const jobId = await regenerateSeries(ctx, c.req.param('id'), body.data.episodeIds);
+      const jobId = await regenerateSeries(ctx, c.req.param('id'), body.data.episodeIds, { unfinished: body.data.unfinished === true });
       const a = actor(c);
-      await audit(a.id, a.ip, 'series.regenerate', 'podcast_series', c.req.param('id'), null, { jobId, episodeIds: body.data.episodeIds ?? 'all' });
+      await audit(a.id, a.ip, 'series.regenerate', 'podcast_series', c.req.param('id'), null, { jobId, episodeIds: body.data.unfinished ? 'unfinished' : (body.data.episodeIds ?? 'all') });
       return c.json({ jobId, status: 'queued' }, 202);
     } catch (err) {
       if (err instanceof RegenerateError) return c.json({ error: err.code, message: err.message }, err.status);

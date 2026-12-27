@@ -17,20 +17,29 @@ export class RegenerateError extends Error {
 /**
  * Makes a podcast's episodes again (an administrator's "regenerate"): each chosen episode is written afresh
  * from the series' saved plan (same topic, mental model, hosts and voices), reviewed and recorded again. With
- * no episodes named, every episode is. A series that never got as far as a plan is started over instead.
+ * no episodes named, every episode is; with `unfinished`, every episode not ready yet is, replacing any job
+ * still working on them. A series that never got as far as a plan is started over instead.
  * The new audio replaces the old when it is ready. Returns the job that does it.
  */
 /** The administrator's switches a remade episode follows as they are now. */
 const pick = (f: { brandMentions: boolean; qualityAgent: boolean }) => ({ brandMentions: f.brandMentions, qualityAgent: f.qualityAgent });
 
-export async function regenerateSeries(ctx: AppContext, seriesId: string, episodeIds?: string[], opts: { requirePlan?: boolean } = {}): Promise<string> {
+export async function regenerateSeries(ctx: AppContext, seriesId: string, episodeIds?: string[], opts: { requirePlan?: boolean; unfinished?: boolean } = {}): Promise<string> {
   const [series] = await ctx.db.select().from(schema.podcastSeries).where(eq(schema.podcastSeries.id, seriesId));
   if (!series) throw new RegenerateError(404, 'not_found', 'This podcast was not found.');
   const busy = await ctx.db
     .select({ id: schema.generationJob.id })
     .from(schema.generationJob)
     .where(and(eq(schema.generationJob.seriesId, seriesId), inArray(schema.generationJob.status, ['queued', 'running'])));
-  if (busy.length) throw new RegenerateError(409, 'busy', 'This podcast is already being worked on. Try again when it has finished.');
+  if (busy.length && !opts.unfinished) throw new RegenerateError(409, 'busy', 'This podcast is already being worked on. Try again when it has finished.');
+  if (busy.length) {
+    // Remaking the unfinished episodes replaces the job still working on them (paused, stuck or mid-run):
+    // a worker running it notices within seconds and stops.
+    await ctx.db
+      .update(schema.generationJob)
+      .set({ status: 'cancelled', cancelRequested: 1, error: 'Replaced by a remake of the unfinished episodes.', finishedAt: ctx.now(), lockedBy: null, lockedUntil: null })
+      .where(inArray(schema.generationJob.id, busy.map((b) => b.id)));
+  }
 
   // The latest job that made or added to the series (not one voicing a translation) holds its plan.
   const jobs = (await ctx.db.select().from(schema.generationJob).where(eq(schema.generationJob.seriesId, seriesId)).orderBy(desc(schema.generationJob.createdAt))).filter(
@@ -48,7 +57,7 @@ export async function regenerateSeries(ctx: AppContext, seriesId: string, episod
   }
 
   const all = await ctx.db.select().from(schema.episode).where(eq(schema.episode.seriesId, seriesId)).orderBy(asc(schema.episode.number));
-  const targets = all.filter((e) => e.status !== 'rejected' && (!episodeIds?.length || episodeIds.includes(e.id)));
+  const targets = all.filter((e) => e.status !== 'rejected' && (opts.unfinished ? e.status !== 'ready' : !episodeIds?.length || episodeIds.includes(e.id)));
   if (!targets.length) throw new RegenerateError(404, 'not_found', 'There is no episode to regenerate.');
   const ids = targets.map((e) => e.id);
 

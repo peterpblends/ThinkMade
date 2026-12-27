@@ -7,9 +7,17 @@ const UNFINISHED = ['pending', 'scripting', 'validating', 'synthesizing'];
 /**
  * Tidies a series after its job is cancelled. Episodes that were still being made are removed (the job keeps
  * its plan, so trying again recreates them), except a replacement for a rejected episode, which goes back to
- * "rejected". The series is then ready, partial or failed by what is left. Safe to run more than once.
+ * "rejected". The series is then ready, partial or failed by what is left. Safe to run more than once. Left
+ * alone while another job is working on the series.
  */
 export async function settleCancelledSeries(db: Db, seriesId: string): Promise<void> {
+  // A newer job (an administrator's remake that replaced the cancelled one) owns the episodes now.
+  const [active] = await db
+    .select({ id: schema.generationJob.id })
+    .from(schema.generationJob)
+    .where(and(eq(schema.generationJob.seriesId, seriesId), inArray(schema.generationJob.status, ['queued', 'running'])))
+    .limit(1);
+  if (active) return;
   const all = await db
     .select({ id: schema.episode.id, previous: schema.episode.previousVersion })
     .from(schema.episode)
