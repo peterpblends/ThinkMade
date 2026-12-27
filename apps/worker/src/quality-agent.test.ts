@@ -3,7 +3,7 @@ import { eq } from 'drizzle-orm';
 import { schema } from '@thinkmade/db';
 import type { ChatMessage } from '@thinkmade/ai';
 import { runNextJob, sendHeldEpisodesToEditor } from './index';
-import { draftScore, finalDecision, mergeDirectives, scriptForEditor } from './quality-agent';
+import { betterDraft, draftScore, finalDecision, mergeDirectives, scriptForEditor } from './quality-agent';
 import { repetitionReport } from './repetition';
 import { fakeResponder, setFakeEditor, setFakeValidation } from './testing/fake-responder';
 import { makeWorld } from './testing/fixtures';
@@ -201,6 +201,17 @@ describe('quality editor decisions', () => {
     expect(finalDecision({ scores: S, checks: [{ code: 'ai_mention', section: 1, message: 'Someone says they are AI.' }], repetition: clean }, 4).record).toBe(false);
     expect(finalDecision({ scores: { ...S, accuracy: 2 }, checks: [], repetition: clean }, 4).record).toBe(false);
     expect(finalDecision({ scores: { ...S, flow: 3 }, checks: [], repetition: clean }, 4).record).toBe(true);
+  });
+
+  it('keeps a draft it could record over a higher-scoring one it never could', () => {
+    const short = { score: 60, scores: S, checks: [{ code: 'too_short' as const, section: null, message: 'The script has 643 words; about 1500 are needed for the requested length.' }], repetition: clean };
+    const fine = { score: 50, scores: { ...S, flow: 3 }, checks: [], repetition: clean };
+    expect(betterDraft(fine, short, 4)).toBe(true);
+    expect(betterDraft(short, fine, 4)).toBe(false);
+    // Of two it could record (or two it couldn't), the higher score wins.
+    expect(betterDraft({ ...fine, score: 55 }, fine, 4)).toBe(true);
+    expect(betterDraft({ ...short, score: 40 }, short, 4)).toBe(false);
+    expect(betterDraft(short, undefined, 4)).toBe(true);
   });
 
   it('prefers the draft whose weakest criterion is strongest', () => {

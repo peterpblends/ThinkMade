@@ -161,11 +161,12 @@ export function repetitionReport(sections: Segment[][], opts: { hostNames?: stri
     }
   }
 
-  // Lines lifted from earlier episodes of the same podcast: six or more words in a row said again.
+  // Lines lifted from earlier episodes of the same podcast: six or more words in a row said again. A quotation
+  // (a verse, a line from a book) may be quoted in more than one episode, so quoted words don't count.
   if (opts.earlierEpisodes?.length) {
     const before = new Set<string>();
     for (const t of opts.earlierEpisodes) {
-      const ws = words(t);
+      const ws = words(withoutQuotations(t));
       for (let i = 0; i + 6 <= ws.length; i++) {
         const gram = ws.slice(i, i + 6);
         if (!gram.every((w) => FILLER.has(w) || names.has(w))) before.add(key(gram));
@@ -211,3 +212,8 @@ export function repetitionNotes(report: RepetitionReport, limit = 12): string[] 
 
 /** Words in a script, for comparing drafts. */
 export const scriptWords = (sections: Segment[][]) => sections.flat().reduce((n, s) => n + countWords(s.text), 0);
+
+/** Text with its quotations (in straight or curly double quotes) taken out. */
+export function withoutQuotations(text: string): string {
+  return text.replace(/“[^”]{1,600}”|"[^"]{1,600}"/g, ' ');
+}

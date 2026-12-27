@@ -72,6 +72,13 @@ describe('repetitionReport', () => {
     expect(report.findings.some((f) => f.kind === 'from_earlier_episode' && f.text.includes('leaves something important out'))).toBe(true);
   });
 
+  it('lets an episode quote what an earlier one quoted', () => {
+    const earlier = 'Psalm 119 puts it this way: “Your word is a lamp to my feet and a light to my path.” That image stays with me.';
+    const sections = [[...NATURAL[0]!, { speaker: 'A', text: 'I keep coming back to “Your word is a lamp to my feet and a light to my path” when the next step is unclear.' }]];
+    const report = repetitionReport(sections, { earlierEpisodes: [earlier] });
+    expect(report.findings.some((f) => f.kind === 'from_earlier_episode')).toBe(false);
+  });
+
   it('notices a word leaned on far too often', () => {
     const sections = [
       Array.from({ length: 12 }, (_, i) => ({
