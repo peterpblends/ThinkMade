@@ -85,6 +85,19 @@ export function finalDecision(best: { scores: Judgement['scores']; checks: Check
   return { record: true, reason: 'The best draft is close to the standard with nothing a listener would trip over; recorded without a person.' };
 }
 
+/**
+ * Whether a newly reviewed draft should replace the best one kept so far: a draft that could be recorded beats
+ * one that couldn't (too short, a wrong speaker, severe repetition...), whatever their scores; between two of
+ * the same kind, the higher score wins. Otherwise an unrecordable draft with a good score shuts out a
+ * slightly lower-scoring one that could have been recorded.
+ */
+export function betterDraft(candidate: { score: number; scores: Judgement['scores']; checks: CheckProblem[]; repetition: RepetitionReport }, best: typeof candidate | undefined, minScore: number): boolean {
+  if (!best) return true;
+  const a = finalDecision(candidate, minScore).record;
+  const b = finalDecision(best, minScore).record;
+  return a !== b ? a : candidate.score > best.score;
+}
+
 /** The editor's directives, merged with earlier rounds' (newest first), for the writer. */
 export function mergeDirectives(previous: EditorDirectives | undefined, plan: EditorPlan, repetition: RepetitionReport): EditorDirectives {
   const flagged = repetition.findings.filter((f) => f.kind !== 'low_variety' && f.kind !== 'overused_word').map((f) => f.text);

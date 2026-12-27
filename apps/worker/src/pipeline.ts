@@ -24,7 +24,7 @@ import { input, PLAN_TASK, RESEARCH_TASK, SCRIPT_TASK, SELECT_MODELS_TASK, stage
 import type { ClaimedJob } from './queue';
 import { analyseUploads, type MediaAnalysis } from './media';
 import { aggregateJudgements, CRITERIA_LABELS, failingCriteria, judgementSchema, judgeWindows, fixSpeakers, repairScript, scriptChecks, swappedSpeakers, uncastLines, wrongIdentities, VALIDATE_TASK, type CheckProblem, type EpisodeFormat, type Judgement } from './quality';
-import { draftScore, editorPlanSchema, finalDecision, mergeDirectives, QUALITY_AGENT_TASK, scriptForEditor, type EditorDirectives } from './quality-agent';
+import { betterDraft, draftScore, editorPlanSchema, finalDecision, mergeDirectives, QUALITY_AGENT_TASK, scriptForEditor, type EditorDirectives } from './quality-agent';
 import { repetitionNotes, repetitionReport, type RepetitionReport } from './repetition';
 import { extendLease, requeueJob } from './queue';
 import {
@@ -1384,7 +1384,8 @@ export async function runJob(job: ClaimedJob, deps: WorkerDeps): Promise<'succee
         progress.reviews = reviewNumber;
         if (agentOn && verdict.repetition) {
           const score = draftScore(verdict.agg.scores, verdict.checks, verdict.repetition);
-          if (!progress.best || score > progress.best.score) progress.best = { sections: structuredClone(done), score, scores: verdict.agg.scores, checks: verdict.checks, repetition: verdict.repetition };
+          const candidate = { score, scores: verdict.agg.scores, checks: verdict.checks, repetition: verdict.repetition };
+          if (betterDraft(candidate, progress.best, quality.minScore)) progress.best = { sections: structuredClone(done), ...candidate };
         }
         await saveState(db, job.id, state);
         if (verdict.passed) break;
