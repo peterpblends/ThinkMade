@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { Link } from 'react-router';
-import { ChevronDown, ChevronUp, LoaderCircle, Pause, Play, RefreshCw, RotateCcw, Search, Trash2 } from 'lucide-react';
+import { ChevronDown, ChevronUp, LoaderCircle, Pause, Play, RefreshCw, RotateCcw, Search, Trash2, Wand2 } from 'lucide-react';
 import { api, type ApiError } from '../../lib/api';
 import { formatDuration } from '../../lib/format';
 import type { SeriesDetail } from '../../lib/types';
@@ -108,6 +108,18 @@ function PodcastRow({ p, onNote }: { p: AdminPodcast; onNote: (n: { tone: 'error
     },
     onError: (err) => onNote({ tone: 'error', text: message(err, 'Could not restart this podcast.') }),
   });
+  // Every episode not ready yet, written and recorded again from scratch with the current code, replacing any
+  // job still working on them.
+  const remakeUnfinished = useMutation({
+    mutationFn: () => api(`/api/admin/podcasts/${p.id}/regenerate`, { method: 'POST', body: JSON.stringify({ unfinished: true }) }),
+    onMutate: () => onNote(null),
+    onSuccess: async () => {
+      onNote({ tone: 'info', text: `“${p.title}”: its unfinished episodes are being made again from scratch. Finished episodes are kept.` });
+      await refresh();
+    },
+    onError: (err) => onNote({ tone: 'error', text: message(err, 'Could not remake the unfinished episodes.') }),
+  });
+  const unfinished = p.episodeCount - p.readyCount;
   const restartable = !!p.job && (p.status === 'generating' || ['failed', 'partial'].includes(p.job.status));
   const remove = useMutation({
     mutationFn: (reason: string) => api(`/api/admin/podcasts/${p.id}`, { method: 'DELETE', body: JSON.stringify({ reason }) }),
@@ -155,6 +167,19 @@ function PodcastRow({ p, onNote }: { p: AdminPodcast; onNote: (n: { tone: 'error
           >
             <RefreshCw aria-hidden size={16} /> Regenerate
           </Button>
+          {unfinished > 0 && (
+            <Button
+              variant="secondary"
+              className="min-h-11 text-sm"
+              disabled={remakeUnfinished.isPending || remove.isPending}
+              busy={remakeUnfinished.isPending}
+              onClick={() => {
+                if (window.confirm(`Make the ${unfinished} unfinished episode${unfinished === 1 ? '' : 's'} of “${p.title}” again from scratch? Finished episodes are kept.`)) remakeUnfinished.mutate();
+              }}
+            >
+              <Wand2 aria-hidden size={16} /> Remake unfinished
+            </Button>
+          )}
           {restartable && (
             <Button
               variant="secondary"

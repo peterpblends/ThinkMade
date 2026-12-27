@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { eq } from 'drizzle-orm';
 import { LlmError, setFakeResponder, textOf, type ChatMessage } from '@thinkmade/ai';
-import { schema } from '@thinkmade/db';
+import { schema, settleCancelledSeries } from '@thinkmade/db';
 import { fakeResponder, runNextJob, setFakeValidation } from '@thinkmade/worker';
 import { createApp } from '../app';
 import { createTestContext, signUpVerified } from '../test-helpers';
@@ -311,6 +311,37 @@ describe('usage dashboard, moderation and audit', () => {
 });
 
 describe("everyone's podcasts", () => {
+  it('remakes every unfinished episode in one go, replacing the job still working on them', async () => {
+    const { app, cookie, user, h } = await admin();
+    await app.request('/api/generations', { method: 'POST', headers: h(user), body: JSON.stringify({ topic: 'How do I negotiate a raise?', customization: { ...ONE, episodes: 3 } }) });
+    await runNextJob(ctx!.worker!);
+    const [series] = await ctx!.db.select().from(schema.podcastSeries);
+    const eps = async () => (await ctx!.db.select().from(schema.episode).where(eq(schema.episode.seriesId, series!.id))).sort((a, b) => a.number - b.number);
+    const [, second, third] = await eps();
+    // Episode 2 is being made again by a job a worker is running right now; episode 3 was given up on.
+    const t = schema.generationJob;
+    const busy = (await (await app.request(`/api/admin/podcasts/${series!.id}/regenerate`, { method: 'POST', headers: h(cookie), body: JSON.stringify({ episodeIds: [second!.id] }) })).json()) as { jobId: string };
+    await ctx!.db.update(t).set({ status: 'running', lockedBy: 'w1', lockedUntil: new Date(Date.now() + 600_000) }).where(eq(t.id, busy.jobId));
+    await ctx!.db.update(schema.episode).set({ status: 'failed' }).where(eq(schema.episode.id, third!.id));
+
+    const res = await app.request(`/api/admin/podcasts/${series!.id}/regenerate`, { method: 'POST', headers: h(cookie), body: JSON.stringify({ unfinished: true }) });
+    expect(res.status).toBe(202);
+    const { jobId } = (await res.json()) as { jobId: string };
+    expect(jobId).not.toBe(busy.jobId);
+    expect((await ctx!.db.select().from(t).where(eq(t.id, busy.jobId)))[0]).toMatchObject({ status: 'cancelled', cancelRequested: 1, lockedBy: null });
+    expect((await eps()).map((e) => e.status)).toEqual(['ready', 'pending', 'pending']);
+    // The worker that was running the replaced job stops and tidies up: the remake's episodes are left alone.
+    await settleCancelledSeries(ctx!.db, series!.id);
+    expect((await eps()).map((e) => e.status)).toEqual(['ready', 'pending', 'pending']);
+    const [audit] = (await ctx!.db.select().from(schema.auditLog)).filter((a) => a.action === 'series.regenerate').slice(-1);
+    expect(audit!.after).toMatchObject({ episodeIds: 'unfinished' });
+
+    await runNextJob(ctx!.worker!);
+    expect((await eps()).every((e) => e.status === 'ready')).toBe(true);
+    // Nothing left to remake.
+    expect((await app.request(`/api/admin/podcasts/${series!.id}/regenerate`, { method: 'POST', headers: h(cookie), body: JSON.stringify({ unfinished: true }) })).status).toBe(404);
+  });
+
   it('lets an admin find, listen to, regenerate and delete any listener’s private podcast', async () => {
     const { app, cookie, user, h } = await admin();
     await app.request('/api/generations', { method: 'POST', headers: h(user), body: JSON.stringify({ topic: 'How do I negotiate a raise?', customization: { ...ONE, episodes: 3 } }) });
