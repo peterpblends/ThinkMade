@@ -204,6 +204,16 @@ const AUTO_RESTART_DELAYS = [300, 3600];
  * reset within 24 hours, so a podcast waits through a full day rather than failing.
  */
 const RATE_LIMIT_PATIENCE_MS = 36 * 3600_000;
+
+/**
+ * Seconds to wait before trying a rate-limited job again. With a known reset (the soonest any provider is free
+ * again, plus a minute's margin), that, so a provider back in a minute isn't waited on for half an hour; without
+ * one, doubling from a minute up to 30 minutes.
+ */
+export function rateLimitDelay(retries: number, resetSeconds: number): number {
+  if (resetSeconds > 0) return Math.min(21_600, Math.max(60, resetSeconds));
+  return Math.min(1800, 60 * 2 ** (Math.max(1, retries) - 1));
+}
 /** Longer than this, a used-up voice allowance isn't waited for: the podcast is voiced with stand-ins. */
 const VOICE_WAIT_LIMIT_MS = 10 * 60_000;
 /** Episodes planned per request. */
@@ -1557,6 +1567,13 @@ export async function runJob(job: ClaimedJob, deps: WorkerDeps): Promise<'succee
         .set({ audioSecondsGenerated: sql`${schema.generationJob.audioSecondsGenerated} + ${audio.durationSeconds}` })
         .where(eq(schema.generationJob.id, job.id));
       log('episode ready', { jobId: job.id, episode: ep.number, seconds: Math.round(audio.durationSeconds), audioChecks: audio.checks });
+      // The job is getting somewhere: a later hiccup starts its waits short again instead of where an earlier
+      // run of limits left them (they had grown to 30 minutes and stayed there for the rest of the podcast).
+      if (state.rateLimitRetries || state.rateLimitedSince) {
+        delete state.rateLimitRetries;
+        delete state.rateLimitedSince;
+        await saveState(db, job.id, state).catch(() => {});
+      }
       if (options.maxAudioMinutes && audioSeconds / 60 > options.maxAudioMinutes) {
         throw new PermanentJobError(`This series hit its audio budget (${options.maxAudioMinutes} minutes).`);
       }
@@ -1621,8 +1638,9 @@ export async function runJob(job: ClaimedJob, deps: WorkerDeps): Promise<'succee
       // instead of using up the retries in an hour.
       const retryAfterMs = err instanceof LlmError ? err.retryAfterMs : err instanceof TtsRateLimitedError ? err.retryAfterMs : undefined;
       const resetSeconds = retryAfterMs ? Math.ceil(retryAfterMs / 1000) + 60 : 0;
-      const backoff = Math.min(1800, 60 * 2 ** ((state.rateLimitRetries ?? 1) - 1));
-      const delay = rateLimited ? Math.min(21_600, Math.max(backoff, resetSeconds)) : 15 * 2 ** (job.attempts - 1);
+      // When the providers said when the soonest of them is free again, wait just that long; doubling only
+      // when nobody said.
+      const delay = rateLimited ? rateLimitDelay(state.rateLimitRetries ?? 1, resetSeconds) : 15 * 2 ** (job.attempts - 1);
       await requeueJob(db, job.id, delay, message, !rateLimited, deps.workerId);
       log('job requeued', { jobId: job.id, attempt: job.attempts, delay, message });
       return 'requeued';
