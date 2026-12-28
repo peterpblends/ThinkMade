@@ -110,6 +110,12 @@ const isShowOpening = (sentence: string) => SHOW_OPENING.test(sentence) || NAMED
 /** Closing the show: said before the last section, the episode sounds as if it ended early. */
 export const SHOW_CLOSING =
   /\b(?:thanks?\s+(?:you\s+)?(?:so\s+much\s+)?for\s+listening|until\s+next\s+time|see\s+you\s+(?:next\s+(?:time|week|episode)|then|soon)|that'?s\s+(?:all|it)\s+for\s+(?:today|this\s+(?:episode|week))|catch\s+you\s+(?:next\s+time|later)|signing\s+off|take\s+care,?\s+everyone)\b/i;
+/**
+ * Starting to wrap up ("as we wrap up", "before we go", "I'll leave you with one question"): heard before the
+ * end, the episode sounds as if it is finishing and then carries on.
+ */
+export const SHOW_WRAP_UP =
+  /\b(?:(?:as|before)\s+we\s+wrap\b|(?:as|before)\s+we\s+(?:close|finish|end)(?:\s+(?:things\s+)?(?:up|out|off)\b|\s+(?:for\s+)?today\b|\s+this\s+(?:episode|conversation|one)\b|\s*[,.])|before\s+we\s+(?:go|head\s+(?:out|off)|sign\s+off)\b(?!\s+(?:further|deeper|on|into|through|back|over|any|too|to)\b)|before\s+you\s+go\s*[,.!]|(?:leave|send)\s+you\s+(?:off\s+)?with\b|(?:that|which)\s+brings\s+us\s+to\s+(?:the\s+)?(?:end|close)\b|as\s+we\s+come\s+to\s+(?:a|the)\s+close|in\s+closing\b|to\s+wrap\s+(?:things|this|it|everything)\s+up|wrap(?:ping)?\s+(?:things\s+)?up\s+(?:for\s+)?today)/i;
 /** A speaker introducing themself by name ("I'm Emma", "my name is Emma"). */
 const SELF_INTRO = /\b(?:[Ii]'?m|[Ii]\s+am|[Mm]y\s+name\s+is)\s+([A-Z][a-z'’-]+)\b/g;
 
@@ -159,7 +165,11 @@ export function repairScript<T extends Segment>(sections: T[][], opts: { totalSe
             removed.push(sentence.trim());
             continue;
           }
-          if (!last && SHOW_CLOSING.test(sentence)) {
+          // A goodbye belongs only in the last few turns, and wrapping up only towards the end of the last
+          // section: anywhere else the episode sounds as if it ended and then started again.
+          const goodbye = SHOW_CLOSING.test(sentence) && !closingTurns;
+          const wrapUp = SHOW_WRAP_UP.test(sentence) && !(last && k >= Math.min(segs.length - 8, Math.floor(segs.length / 2)));
+          if (goodbye || wrapUp) {
             removed.push(sentence.trim());
             continue;
           }

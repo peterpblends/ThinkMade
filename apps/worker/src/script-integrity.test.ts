@@ -36,6 +36,41 @@ describe('repairScript: the show opens once, closes once, and never repeats itse
     expect(out[1]![0]!.text).toContain('Thanks for listening');
   });
 
+  it('removes wrapping up before the end, so the episode never sounds finished and then carries on', () => {
+    const sections = [
+      [line('A', 'Patience is the first idea. Before we wrap up, I want to leave you with one question to carry into your week. What would change if you waited?')],
+      [line('B', 'So, think about that as we wrap up this exploration on patience.'), line('A', 'Now, the second idea is honesty.')],
+      [line('A', 'Honesty builds trust.'), line('B', 'Before we go, here is one thing to try. Ask one honest question this week.'), line('A', 'Thanks for listening, see you next time.')],
+    ];
+    const { sections: out, removed } = repairScript(sections, { totalSections: 3 });
+    expect(out[0]![0]!.text).toBe('Patience is the first idea. What would change if you waited?');
+    expect(out[1]!.map((x) => x.text)).toEqual(['Now, the second idea is honesty.']);
+    // The real ending stays.
+    expect(out[2]!.map((x) => x.text).join(' ')).toContain('Before we go, here is one thing to try.');
+    expect(out[2]!.at(-1)!.text).toContain('Thanks for listening');
+    expect(removed).toHaveLength(2);
+  });
+
+  it('removes a goodbye in the middle of the last section, when the conversation goes on after it', () => {
+    const last = [
+      line('A', "That's all for today, thanks for listening."),
+      ...Array.from({ length: 6 }, (_, i) => line(i % 2 ? 'A' : 'B', `Point ${i + 1} about kindness keeps the talk going.`)),
+      line('A', 'Thanks for listening, see you next time.'),
+    ];
+    const { sections: out } = repairScript([last], { totalSections: 1 });
+    expect(out[0]![0]!.text).toBe('Point 1 about kindness keeps the talk going.');
+    expect(out[0]!.at(-1)!.text).toBe('Thanks for listening, see you next time.');
+  });
+
+  it("doesn't mistake everyday advice for wrapping up", () => {
+    const sections = [
+      [line('A', 'Before you go to bed, pray for the person you are dating. Before we go further, a story.'), line('B', 'As we end each date, we thank God for the time together.')],
+      [line('A', 'Thanks for listening, see you next time.')],
+    ];
+    const { removed } = repairScript(sections, { totalSections: 2 });
+    expect(removed).toEqual([]);
+  });
+
   it('removes sentences repeated word for word', () => {
     const repeated = 'Love is patient and kind, and it keeps no record of wrongs at all.';
     const sections = [[line('A', repeated)], [line('B', `Right. ${repeated} That is the heart of it.`)]];

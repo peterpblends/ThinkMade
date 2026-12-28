@@ -35,13 +35,9 @@ const GEMINI_FREE = [
   { provider: 'gemini', model: 'gemini-flash-latest' },
   { provider: 'gemini', model: 'gemini-flash-lite-latest' },
 ];
-const OPENROUTER_FREE = [
-  { provider: 'openrouter', model: 'nvidia/nemotron-3-ultra-550b-a55b:free' },
-  { provider: 'openrouter', model: 'nvidia/nemotron-3.5-lightning:free' },
-  // Listed on 2026-10-26 (Models workflow); a last resort if the two above are busy upstream.
-  { provider: 'openrouter', model: 'nvidia/nemotron-3-super-120b-a12b:free' },
-  { provider: 'openrouter', model: 'thinkingmachines/inkling:free' },
-];
+// nemotron-3-ultra, nemotron-3-super and inkling stopped being free in December 2026 (404 "unavailable for
+// free"): asking them only cost each run a minute.
+const OPENROUTER_FREE = [{ provider: 'openrouter', model: 'nvidia/nemotron-3.5-lightning:free' }];
 const GPT_OSS_120B = {
   provider: 'groq',
   model: 'openai/gpt-oss-120b',
